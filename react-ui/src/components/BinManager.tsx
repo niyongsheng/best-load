@@ -12,10 +12,12 @@ import {
   Table,
   Tag,
 } from "antd";
-import { DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
+import { DatabaseOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import type { Bin } from "../types/bindings";
 import { useAppStore } from "../stores/useAppStore";
+import { CONTAINER_PRESETS } from "../constants/containerPresets";
+import type { ContainerPreset } from "../constants/containerPresets";
 
 const EMPTY: Omit<Bin, "id"> = {
   name: "",
@@ -40,6 +42,8 @@ export function BinManager() {
   const [editing, setEditing] = useState<Bin | null>(null);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [presetOpen, setPresetOpen] = useState(false);
+  const [addingCode, setAddingCode] = useState<string | null>(null);
 
   const openCreate = () => {
     setEditing(null);
@@ -63,6 +67,19 @@ export function BinManager() {
       message.error(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
+    }
+  };
+
+  /** 预置库加入：id 为空 → store 走 createBin 路径，随后 refresh */
+  const addPreset = async (p: ContainerPreset) => {
+    setAddingCode(p.code);
+    try {
+      await saveBin({ id: "", ...p });
+      message.success(`已加入「${p.name}」，可编辑调整`);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAddingCode(null);
     }
   };
 
@@ -106,9 +123,14 @@ export function BinManager() {
         columns={columns}
         pagination={false}
         title={() => (
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            新增箱型
-          </Button>
+          <Space>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+              新增箱型
+            </Button>
+            <Button icon={<DatabaseOutlined />} onClick={() => setPresetOpen(true)}>
+              预置库
+            </Button>
+          </Space>
         )}
       />
       <Modal
@@ -196,6 +218,46 @@ export function BinManager() {
             <Input.TextArea rows={2} />
           </Form.Item>
         </Form>
+      </Modal>
+      <Modal
+        title="预置标准货柜库"
+        open={presetOpen}
+        onCancel={() => setPresetOpen(false)}
+        footer={null}
+        width={780}
+        destroyOnHidden
+      >
+        <Table
+          size="small"
+          rowKey="code"
+          dataSource={CONTAINER_PRESETS}
+          pagination={false}
+          columns={[
+            { title: "名称", dataIndex: "name" },
+            { title: "编码", dataIndex: "code", width: 70 },
+            {
+              title: "尺寸 W×H×D (mm)",
+              width: 150,
+              render: (_, r) => `${r.width}×${r.height}×${r.depth}`,
+            },
+            { title: "载重 (kg)", dataIndex: "max_weight", width: 90 },
+            { title: "描述", dataIndex: "desc", ellipsis: true },
+            {
+              title: "操作",
+              width: 80,
+              render: (_, r) => (
+                <Button
+                  size="small"
+                  type="link"
+                  loading={addingCode === r.code}
+                  onClick={() => void addPreset(r)}
+                >
+                  加入
+                </Button>
+              ),
+            },
+          ]}
+        />
       </Modal>
     </>
   );
