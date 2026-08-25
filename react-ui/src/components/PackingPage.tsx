@@ -4,6 +4,7 @@ import {
   App,
   Button,
   Card,
+  Collapse,
   Empty,
   Select,
   Slider,
@@ -42,6 +43,38 @@ const itemColumns: ColumnsType<Item> = [
     render: (_, r) => `${r.width}×${r.height}×${r.depth}`,
   },
   { title: "件数", dataIndex: "count", width: 55 },
+];
+
+/** 分箱型聚合行（count > 1 展开后多个结果共享 bin_id，按业务箱型合并） */
+interface BinTypeStat {
+  binId: string;
+  binName: string;
+  usedCount: number;
+  itemCount: number;
+  /** 已装体积（mm³） */
+  placedVolume: number;
+  /** 箱体体积（mm³） */
+  binVolume: number;
+  totalWeight: number;
+  maxWeight: number;
+}
+
+const binTypeColumns: ColumnsType<BinTypeStat> = [
+  { title: "箱型", dataIndex: "binName", ellipsis: true },
+  { title: "已用箱数", dataIndex: "usedCount", width: 70 },
+  { title: "总件数", dataIndex: "itemCount", width: 70 },
+  {
+    title: "已装体积 (m³)",
+    width: 100,
+    render: (_, r) => (r.placedVolume / 1e9).toFixed(3),
+  },
+  {
+    title: "容积 (%)",
+    width: 70,
+    render: (_, r) => (r.binVolume > 0 ? ((r.placedVolume / r.binVolume) * 100).toFixed(1) : "—"),
+  },
+  { title: "载重 (kg)", width: 90, render: (_, r) => r.totalWeight.toFixed(2) },
+  { title: "核定 (kg)", width: 90, render: (_, r) => r.maxWeight.toFixed(2) },
 ];
 
 /** 装箱规划：勾选箱型/货物 → 选策略 → 计算 → 3D 预览 + 未装箱清单。 */
@@ -102,6 +135,33 @@ export function PackingPage() {
     if (visibleCount >= current.placed_items.length) return current.placed_items;
     return [...current.placed_items].sort((a, b) => a.step - b.step).slice(0, visibleCount);
   }, [current, visibleCount]);
+
+  /** 分箱型统计：count > 1 展开后同 bin_id 的多个结果按业务箱型聚合 */
+  const binTypeStats = useMemo(() => {
+    const m = new Map<string, BinTypeStat>();
+    for (const r of output?.results ?? []) {
+      const s =
+        m.get(r.bin_id) ??
+        ({
+          binId: r.bin_id,
+          binName: r.bin_name,
+          usedCount: 0,
+          itemCount: 0,
+          placedVolume: 0,
+          binVolume: 0,
+          totalWeight: 0,
+          maxWeight: 0,
+        } as BinTypeStat);
+      s.usedCount += 1;
+      s.itemCount += r.placed_items.length;
+      s.placedVolume += r.placed_items.reduce((a, p) => a + p.width * p.height * p.depth, 0);
+      s.binVolume += r.width * r.height * r.depth;
+      s.totalWeight += r.total_weight;
+      s.maxWeight += r.max_weight;
+      m.set(r.bin_id, s);
+    }
+    return [...m.values()];
+  }, [output]);
 
   return (
     <div style={{ display: "flex", gap: 16, alignItems: "stretch" }}>
@@ -228,6 +288,17 @@ export function PackingPage() {
                     precision={2}
                     suffix={`/ ${current.max_weight} kg`}
                   />
+                  <Statistic
+                    title="重量利用率"
+                    value={current.max_weight > 0 ? (current.total_weight / current.max_weight) * 100 : "—"}
+                    precision={current.max_weight > 0 ? 1 : undefined}
+                    suffix={current.max_weight > 0 ? "%" : undefined}
+                    valueStyle={
+                      current.max_weight > 0 && current.total_weight > current.max_weight
+                        ? { color: "#cf1322" }
+                        : undefined
+                    }
+                  />
                   <Statistic title="已装件数" value={current.placed_items.length} />
                   <Tooltip title="所有箱型合计未能装入的货物件数（按 count 展开件数计），明细见下方「未装箱」标签">
                     <Statistic
@@ -239,6 +310,30 @@ export function PackingPage() {
                     />
                   </Tooltip>
                 </Space>
+                {binTypeStats.length > 0 && (
+                  <Collapse
+                    ghost
+                    size="small"
+                    style={{ marginBottom: 8 }}
+                    defaultActiveKey={output.results.length > 1 ? ["stats"] : undefined}
+                    items={[
+                      {
+                        key: "stats",
+                        label: `分箱型统计（${binTypeStats.length} 种箱型）`,
+                        children: (
+                          <Table
+                            size="small"
+                            rowKey="binId"
+                            dataSource={binTypeStats}
+                            columns={binTypeColumns}
+                            pagination={false}
+                            scroll={{ x: 640 }}
+                          />
+                        ),
+                      },
+                    ]}
+                  />
+                )}
                 {totalPlaced > 0 && (
                   <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 12 }}>
                     <Typography.Text>装箱进度</Typography.Text>
