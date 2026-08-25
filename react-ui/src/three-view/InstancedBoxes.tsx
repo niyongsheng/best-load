@@ -50,7 +50,15 @@ const EDGE_VERTICES = 24;
  * 因此改为普通 BufferGeometry：手动把各实例变换乘进每条棱的顶点
  * （N 件 × 24 顶点，仅在装箱结果更新时重建）。
  */
-export function InstancedBoxes({ items }: { items: PlacedItem[] }) {
+export interface InstancedBoxesProps {
+  items: PlacedItem[];
+  /** 点击某件（携带放置序号，供清单联动） */
+  onSelect?: (step: number) => void;
+  /** 悬停某件（step 为 undefined 表示移出） */
+  onHover?: (step?: number) => void;
+}
+
+export function InstancedBoxes({ items, onSelect, onHover }: InstancedBoxesProps) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const geometry = useMemo(() => new THREE.BoxGeometry(), []);
   const material = useMemo(() => new THREE.MeshStandardMaterial(), []);
@@ -115,7 +123,18 @@ export function InstancedBoxes({ items }: { items: PlacedItem[] }) {
 
   return (
     <>
-      <instancedMesh ref={meshRef} args={[geometry, material, items.length]} />
+      <instancedMesh
+        ref={meshRef}
+        args={[geometry, material, items.length]}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (e.instanceId != null) onSelect?.(items[e.instanceId]!.step);
+        }}
+        onPointerOver={(e) => {
+          if (e.instanceId != null) onHover?.(items[e.instanceId]!.step);
+        }}
+        onPointerOut={() => onHover?.(undefined)}
+      />
       <lineSegments geometry={edgeGeometry} material={edgeMaterial} frustumCulled={false} />
     </>
   );

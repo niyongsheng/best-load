@@ -18,7 +18,7 @@ import {
 } from "antd";
 import { CaretRightOutlined, StopOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
-import type { Bin, Item } from "../types/bindings";
+import type { Bin, Item, PlacedItem } from "../types/bindings";
 import { selectTotalCount, useAppStore } from "../stores/useAppStore";
 import { PackView } from "../three-view/PackView";
 
@@ -44,6 +44,9 @@ const itemColumns: ColumnsType<Item> = [
   },
   { title: "件数", dataIndex: "count", width: 55 },
 ];
+
+/** smartpacker RotationType 0..5 对应姿态码（py3dbp 语义，WHD 原始姿态） */
+const ROTATION_LABELS = ["WHD", "HWD", "HDW", "DHW", "DWH", "WDH"] as const;
 
 /** 分箱型聚合行（count > 1 展开后多个结果共享 bin_id，按业务箱型合并） */
 interface BinTypeStat {
@@ -77,6 +80,26 @@ const binTypeColumns: ColumnsType<BinTypeStat> = [
   { title: "核定 (kg)", width: 90, render: (_, r) => r.maxWeight.toFixed(2) },
 ];
 
+const placedColumns: ColumnsType<PlacedItem> = [
+  { title: "序号", dataIndex: "step", width: 46 },
+  { title: "名称", dataIndex: "name", width: 80, ellipsis: true },
+  {
+    title: "尺寸 W×H×D",
+    width: 110,
+    render: (_, r) => `${r.width}×${r.height}×${r.depth}`,
+  },
+  {
+    title: "姿态",
+    width: 48,
+    render: (_, r) => ROTATION_LABELS[r.rotation_type] ?? String(r.rotation_type),
+  },
+  {
+    title: "位置 (x,y,z)",
+    width: 118,
+    render: (_, r) => `(${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.z)})`,
+  },
+];
+
 /** 装箱规划：勾选箱型/货物 → 选策略 → 计算 → 3D 预览 + 未装箱清单。 */
 export function PackingPage() {
   const { message } = App.useApp();
@@ -97,6 +120,8 @@ export function PackingPage() {
   const [activeBin, setActiveBin] = useState(0);
   // 每箱独立装箱进度（键 = 箱在 results 中的下标，缺省 = 显示全部）
   const [binSteps, setBinSteps] = useState<Record<number, number>>({});
+  // 每箱独立选中件（键 = 箱在 results 中的下标，与滑块一致重置）
+  const [selectedSteps, setSelectedSteps] = useState<Record<number, number>>({});
 
   const canRun = selectedBinIds.length > 0 && selectedItemIds.length > 0 && !packing;
 
@@ -105,6 +130,7 @@ export function PackingPage() {
       await runPack();
       // 新结果：进度重置为满量（失败/中断时 store 保留旧 output，不重置）
       setBinSteps({});
+      setSelectedSteps({});
       setActiveBin(0);
     } catch (e) {
       message.error(e instanceof Error ? e.message : String(e));
@@ -136,6 +162,8 @@ export function PackingPage() {
     return [...current.placed_items].sort((a, b) => a.step - b.step).slice(0, visibleCount);
   }, [current, visibleCount]);
 
+  const selectedStep = selectedSteps[activeBin];
+
   /** 分箱型统计：count > 1 展开后同 bin_id 的多个结果按业务箱型聚合 */
   const binTypeStats = useMemo(() => {
     const m = new Map<string, BinTypeStat>();
@@ -163,8 +191,22 @@ export function PackingPage() {
     return [...m.values()];
   }, [output]);
 
+  /** 清单显示最终全部放置件（不受滑块影响），按真实放置顺序排序 */
+  const sortedPlaced = useMemo(
+    () => (current ? [...current.placed_items].sort((a, b) => a.step - b.step) : []),
+    [current],
+  );
+
+  /** 清单/3D 双向选中：3D 只选中不动滑块；点清单行时若目标不在可见范围则推进滑块 */
+  const selectStep = (step: number) => {
+    setSelectedSteps((prev) => ({ ...prev, [activeBin]: step }));
+    if (step > visibleCount) {
+      setBinSteps((prev) => ({ ...prev, [activeBin]: Math.max(prev[activeBin] ?? totalPlaced, step) }));
+    }
+  };
+
   return (
-    <div style={{ display: "flex", gap: 16, alignItems: "stretch" }}>
+    <div style={{ display: "flex", gap: 16, alignItems: "stretch", height: "calc(100vh - 150px)", minHeight: 560 }}>
       {/* 左：选择与策略 */}
       <div style={{ width: 460, flexShrink: 0, display: "flex", flexDirection: "column", gap: 12 }}>
         <Card title="选择箱型" size="small">
@@ -242,9 +284,9 @@ export function PackingPage() {
       </div>
 
       {/* 右：结果与 3D 预览 */}
-      <div style={{ flex: 1, minWidth: 0 }}>
+      <div style={{ flex: 1, minWidth: 0, display: "flex", gap: 12, alignItems: "stretch" }}>
         {!output ? (
-          <Card size="small" style={{ height: "100%" }}>
+          <Card size="small" style={{ flex: 1, minWidth: 0 }}>
             <Empty
               style={{ marginTop: 80 }}
               description={
@@ -253,9 +295,10 @@ export function PackingPage() {
             />
           </Card>
         ) : (
+          <>
           <Card
             size="small"
-            style={{ height: "100%", display: "flex", flexDirection: "column" }}
+            style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}
             styles={{ body: { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } }}
             title={
               output.results.length > 1 ? (
@@ -351,7 +394,15 @@ export function PackingPage() {
                   </div>
                 )}
                 <div style={{ flex: 1, minHeight: 320 }}>
-                  <PackView result={current ? { ...current, placed_items: previewItems } : undefined} />
+                  {/* 全量 result 供高亮查找；previewItems 为滑块切片（满量时身份稳定） */}
+                  <PackView
+                    result={current}
+                    previewItems={previewItems}
+                    selectedStep={selectedStep}
+                    onSelectStep={(step) =>
+                      setSelectedSteps((prev) => ({ ...prev, [activeBin]: step }))
+                    }
+                  />
                 </div>
                 {unpackedGroups.length > 0 && (
                   <div style={{ marginTop: 8 }}>
@@ -368,6 +419,37 @@ export function PackingPage() {
               </>
             )}
           </Card>
+        {current && (
+          <Card
+            size="small"
+            title={`已装清单（${totalPlaced} 件）`}
+            style={{ width: 340, flexShrink: 0, display: "flex", flexDirection: "column" }}
+            styles={{ body: { flex: 1, minHeight: 0, padding: 8 } }}
+          >
+            <Table<PlacedItem>
+              size="small"
+              rowKey="step"
+              dataSource={sortedPlaced}
+              columns={placedColumns}
+              pagination={false}
+              scroll={{ x: 400, y: "calc(100vh - 280px)" }}
+              rowSelection={{
+                type: "radio",
+                hideSelectAll: true,
+                selectedRowKeys: selectedStep != null ? [selectedStep] : [],
+                onChange: (keys) => {
+                  const k = keys[0];
+                  if (k != null) selectStep(Number(k));
+                },
+              }}
+              onRow={(r) => ({
+                onClick: () => selectStep(r.step),
+                style: { cursor: "pointer" },
+              })}
+            />
+          </Card>
+        )}
+          </>
         )}
       </div>
     </div>
