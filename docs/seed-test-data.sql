@@ -1,0 +1,19 @@
+-- 预设测试数据（箱型 + 货物），可重复执行（INSERT OR REPLACE）。
+-- 用法：
+--   sqlite3 "$HOME/Library/Application Support/com.bestload.desktop/best-load.db" < docs/seed-test-data.sql
+-- 然后在页面右上角刷新即可；若服务未运行，先启动应用（pnpm tauri dev）或
+-- 独立服务：BEST_LOAD_DB=$(echo "$HOME/Library/Application Support/com.bestload.desktop/best-load.db") cargo run -p best-load-server
+
+-- ============ 箱型 ============
+INSERT OR REPLACE INTO bin (id, name, code, desc, width, height, depth, max_weight, color, count, remark) VALUES
+  ('bin-40hq-01', '40HQ高柜', '40HQ', '标准 40 尺高柜（内径）', 12032, 2698, 2352, 26000, '#3b82f6', 2, '集装箱，wxhxd 对应 长x高x宽'),
+  ('bin-20gp-01', '20GP标准柜', '20GP', '标准 20 尺柜（内径）', 5898, 2393, 2352, 21000, '#748ffc', 3, '集装箱'),
+  ('bin-rack-01', '台架箱', 'TJ-01', '小型周转台架箱', 1200, 800, 1000, 1500, '#38d9a9', 4, '叉车搬运');
+
+-- ============ 货物 ============
+INSERT OR REPLACE INTO item (id, name, code, desc, width, height, depth, weight, updown, level, loadbear, color, count, remark) VALUES
+  ('item-box-a', '标准纸箱A', 'SKU-A', '600×400×500 纸箱', 600, 400, 500, 12.5, 1, 0, 10, '#ffa94d', 150, '大批量小件'),
+  ('item-carton-b', '小纸箱B', 'SKU-B', '280×220×180 小件', 280, 220, 180, 3.2, 1, 0, 5, '#ffd43b', 300, '可塞缝'),
+  ('item-machine-c', '重型设备C', 'SKU-C', '整机设备，禁止倒放', 2000, 1500, 1800, 800, 0, 1, 100, '#69db7c', 3, '大件，无需堆叠'),
+  ('item-pallet-d', '托盘货D', 'SKU-D', '木托盘统一码放', 1100, 1100, 1300, 220, 0, 0, 30, '#4dabf7', 20, '托盘单元'),
+  ('item-long-e', '超长木箱E', 'SKU-E', '任何箱子都放不下（验证未装箱清单）', 13000, 3000, 3000, 2000, 0, 2, 0, '#da77f2', 1, '超尺寸测试');
