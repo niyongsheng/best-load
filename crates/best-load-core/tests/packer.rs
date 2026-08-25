@@ -137,6 +137,28 @@ fn multi_bin_distribution_each_item_once() {
     assert!(out.unplaced_item_ids.is_empty());
 }
 
+/// 每箱 placed_items 的 step 恰为 1..=n 的排列（真实放置顺序，
+/// 不受 smartpacker put_order 空间重排影响，供前端滑块回放）。
+#[test]
+fn placed_items_steps_are_chronological_permutation() {
+    let out = pack(&input(
+        vec![bin("b1", 100.0, 100.0, 100.0, 1000.0, 1)],
+        vec![
+            item("i1", 40.0, 40.0, 40.0, 5.0, true, 3),
+            item("i2", 20.0, 20.0, 20.0, 3.0, true, 2),
+        ],
+    ))
+    .expect("pack ok");
+
+    assert_eq!(out.results.len(), 1);
+    let r = &out.results[0];
+    assert!(!r.placed_items.is_empty());
+    // 下标排序后应为 1..=n（无缺号、无重复、无 0）
+    let mut steps: Vec<u32> = r.placed_items.iter().map(|p| p.step).collect();
+    steps.sort_unstable();
+    assert_eq!(steps, (1..=steps.len() as u32).collect::<Vec<_>>());
+}
+
 /// 同箱型 count=2：展开为 2 个箱子。
 #[test]
 fn bin_count_expansion() {

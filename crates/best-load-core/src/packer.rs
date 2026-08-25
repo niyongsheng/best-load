@@ -153,6 +153,8 @@ pub fn pack(input: &PackInput) -> Result<PackOutput, PackError> {
                         height,
                         depth,
                         rotation_type: i.rotation_type,
+                        // 截断安全:每箱件数有 500 件软上限,远小于 u32 上限
+                        step: i.step as u32,
                     }
                 })
                 .collect();

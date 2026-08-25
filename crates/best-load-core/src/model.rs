@@ -113,6 +113,8 @@ pub struct PlacedItem {
     pub depth: f64,
     /// 旋转姿态编号（smartpacker RotationType 常量，0..5）
     pub rotation_type: u8,
+    /// 放置序号（每箱内按真实放置顺序 1 起；用于 3D 预览逐步显示装箱进度）
+    pub step: u32,
 }
 
 /// 单个箱子的装箱结果。

@@ -6,11 +6,13 @@ import {
   Card,
   Empty,
   Select,
+  Slider,
   Space,
   Statistic,
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from "antd";
 import { CaretRightOutlined, StopOutlined } from "@ant-design/icons";
@@ -60,12 +62,16 @@ export function PackingPage() {
   const totalCount = useAppStore(selectTotalCount);
 
   const [activeBin, setActiveBin] = useState(0);
+  // 每箱独立装箱进度（键 = 箱在 results 中的下标，缺省 = 显示全部）
+  const [binSteps, setBinSteps] = useState<Record<number, number>>({});
 
   const canRun = selectedBinIds.length > 0 && selectedItemIds.length > 0 && !packing;
 
   const onRun = async () => {
     try {
       await runPack();
+      // 新结果：进度重置为满量（失败/中断时 store 保留旧 output，不重置）
+      setBinSteps({});
       setActiveBin(0);
     } catch (e) {
       message.error(e instanceof Error ? e.message : String(e));
@@ -86,6 +92,16 @@ export function PackingPage() {
   }, [output, items]);
 
   const current = output?.results[Math.min(activeBin, (output?.results.length ?? 1) - 1)];
+
+  const totalPlaced = current?.placed_items.length ?? 0;
+  // 当前箱可见件数：滑块值 clamp 到 [0, 总件数]
+  const visibleCount = Math.min(binSteps[activeBin] ?? totalPlaced, totalPlaced);
+  // 按真实放置顺序（step）排序后取前 N 件；满量时直接复用原数组保持身份稳定
+  const previewItems = useMemo(() => {
+    if (!current) return [];
+    if (visibleCount >= current.placed_items.length) return current.placed_items;
+    return [...current.placed_items].sort((a, b) => a.step - b.step).slice(0, visibleCount);
+  }, [current, visibleCount]);
 
   return (
     <div style={{ display: "flex", gap: 16, alignItems: "stretch" }}>
@@ -213,16 +229,34 @@ export function PackingPage() {
                     suffix={`/ ${current.max_weight} kg`}
                   />
                   <Statistic title="已装件数" value={current.placed_items.length} />
-                  <Statistic
-                    title="未装件数"
-                    value={output.unplaced_item_ids.length}
-                    valueStyle={
-                      output.unplaced_item_ids.length > 0 ? { color: "#cf1322" } : undefined
-                    }
-                  />
+                  <Tooltip title="所有箱型合计未能装入的货物件数（按 count 展开件数计），明细见下方「未装箱」标签">
+                    <Statistic
+                      title="全局未装件数"
+                      value={output.unplaced_item_ids.length}
+                      valueStyle={
+                        output.unplaced_item_ids.length > 0 ? { color: "#cf1322" } : undefined
+                      }
+                    />
+                  </Tooltip>
                 </Space>
+                {totalPlaced > 0 && (
+                  <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 12 }}>
+                    <Typography.Text>装箱进度</Typography.Text>
+                    <Slider
+                      style={{ flex: 1 }}
+                      min={0}
+                      max={totalPlaced}
+                      value={visibleCount}
+                      onChange={(v) => setBinSteps((prev) => ({ ...prev, [activeBin]: v }))}
+                      tooltip={{ formatter: (v) => `${v} 件` }}
+                    />
+                    <Typography.Text style={{ whiteSpace: "nowrap" }}>
+                      {visibleCount}/{totalPlaced} 件
+                    </Typography.Text>
+                  </div>
+                )}
                 <div style={{ flex: 1, minHeight: 320 }}>
-                  <PackView result={current} />
+                  <PackView result={current ? { ...current, placed_items: previewItems } : undefined} />
                 </div>
                 {unpackedGroups.length > 0 && (
                   <div style={{ marginTop: 8 }}>

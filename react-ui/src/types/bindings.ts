@@ -45,6 +45,8 @@ export interface PlacedItem {
 	depth: number;
 	/** 旋转姿态编号（smartpacker RotationType 常量，0..5） */
 	rotation_type: number;
+	/** 放置序号（每箱内按真实放置顺序 1 起；用于 3D 预览逐步显示装箱进度） */
+	step: number;
 }
 
 /** 单个箱子的装箱结果。 */
@@ -92,6 +94,12 @@ export interface Item {
 	level: number;
 	/** 承重能力（越大越优先） */
 	loadbear: number;
+	/**
+	 * 允许底面悬空的比例（0..=1）：放置时要求底面支撑占比 ≥ 1 − 该值。
+	 * 
+	 * 0 表示必须完全支撑，1 表示不限制悬空；UI 未指定时默认 0.25。
+	 */
+	allowed_float_ratio: number;
 	/** 渲染颜色 */
 	color: string;
 	/** 件数（装箱时展开为多个货物实例） */
