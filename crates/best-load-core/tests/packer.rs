@@ -46,6 +46,7 @@ fn item(
         updown,
         level: 1,
         loadbear: 100,
+        allowed_float_ratio: 0.25,
         color: String::new(),
         count,
         remark: String::new(),
@@ -169,4 +170,20 @@ fn validation_errors() {
         vec![item("i1", 5.0, 5.0, 5.0, 5.0, true, 0)],
     );
     assert!(pack(&bad_item).is_err());
+
+    // 允许悬空比例越界(>1)被拒绝
+    let mut bad_ratio = input(
+        vec![bin("b1", 10.0, 10.0, 10.0, 100.0, 1)],
+        vec![item("i1", 5.0, 5.0, 5.0, 5.0, true, 1)],
+    );
+    bad_ratio.items[0].allowed_float_ratio = 1.5;
+    assert!(pack(&bad_ratio).is_err());
+
+    // 允许悬空比例负值被拒绝
+    let mut bad_ratio_neg = input(
+        vec![bin("b1", 10.0, 10.0, 10.0, 100.0, 1)],
+        vec![item("i1", 5.0, 5.0, 5.0, 5.0, true, 1)],
+    );
+    bad_ratio_neg.items[0].allowed_float_ratio = -0.1;
+    assert!(pack(&bad_ratio_neg).is_err());
 }

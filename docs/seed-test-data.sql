@@ -11,9 +11,10 @@ INSERT OR REPLACE INTO bin (id, name, code, desc, width, height, depth, max_weig
   ('bin-rack-01', '台架箱', 'TJ-01', '小型周转台架箱', 1200, 800, 1000, 1500, '#38d9a9', 4, '叉车搬运');
 
 -- ============ 货物 ============
-INSERT OR REPLACE INTO item (id, name, code, desc, width, height, depth, weight, updown, level, loadbear, color, count, remark) VALUES
-  ('item-box-a', '标准纸箱A', 'SKU-A', '600×400×500 纸箱', 600, 400, 500, 12.5, 1, 0, 10, '#ffa94d', 150, '大批量小件'),
-  ('item-carton-b', '小纸箱B', 'SKU-B', '280×220×180 小件', 280, 220, 180, 3.2, 1, 0, 5, '#ffd43b', 300, '可塞缝'),
-  ('item-machine-c', '重型设备C', 'SKU-C', '整机设备，禁止倒放', 2000, 1500, 1800, 800, 0, 1, 100, '#69db7c', 3, '大件，无需堆叠'),
-  ('item-pallet-d', '托盘货D', 'SKU-D', '木托盘统一码放', 1100, 1100, 1300, 220, 0, 0, 30, '#4dabf7', 20, '托盘单元'),
-  ('item-long-e', '超长木箱E', 'SKU-E', '任何箱子都放不下（验证未装箱清单）', 13000, 3000, 3000, 2000, 0, 2, 0, '#da77f2', 1, '超尺寸测试');
+-- allowed_float_ratio（允许悬空比例）：纸箱 0.25（同默认），重型设备/托盘/长件 0（必须完全支撑）。
+INSERT OR REPLACE INTO item (id, name, code, desc, width, height, depth, weight, updown, level, loadbear, allowed_float_ratio, color, count, remark) VALUES
+  ('item-box-a', '标准纸箱A', 'SKU-A', '600×400×500 纸箱', 600, 400, 500, 12.5, 1, 0, 10, 0.25, '#ffa94d', 150, '大批量小件'),
+  ('item-carton-b', '小纸箱B', 'SKU-B', '280×220×180 小件', 280, 220, 180, 3.2, 1, 0, 5, 0.25, '#ffd43b', 300, '可塞缝'),
+  ('item-machine-c', '重型设备C', 'SKU-C', '整机设备，禁止倒放', 2000, 1500, 1800, 800, 0, 1, 100, 0, '#69db7c', 3, '大件，无需堆叠'),
+  ('item-pallet-d', '托盘货D', 'SKU-D', '木托盘统一码放', 1100, 1100, 1300, 220, 0, 0, 30, 0, '#4dabf7', 20, '托盘单元'),
+  ('item-long-e', '超长木箱E', 'SKU-E', '任何箱子都放不下（验证未装箱清单）', 13000, 3000, 3000, 2000, 0, 2, 0, 0, '#da77f2', 1, '超尺寸测试');

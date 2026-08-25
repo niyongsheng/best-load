@@ -29,6 +29,7 @@ const EMPTY: Omit<Item, "id"> = {
   updown: true,
   level: 0,
   loadbear: 0,
+  allowed_float_ratio: 0.25,
   color: "",
   count: 1,
   remark: "",
@@ -93,6 +94,12 @@ export function ItemManager() {
     },
     { title: "优先级", dataIndex: "level", width: 70 },
     { title: "承重", dataIndex: "loadbear", width: 70 },
+    {
+      title: "悬空比例",
+      dataIndex: "allowed_float_ratio",
+      width: 80,
+      render: (v: number) => `${(v * 100).toFixed(0)}%`,
+    },
     {
       title: "颜色",
       dataIndex: "color",
@@ -231,6 +238,14 @@ export function ItemManager() {
               <InputNumber precision={0} style={{ width: "100%" }} />
             </Form.Item>
           </Space.Compact>
+          <Form.Item
+            name="allowed_float_ratio"
+            label="允许悬空比例"
+            extra="允许底面悬空的占比：0 = 必须完全支撑，1 = 不限悬空（缺省 0.25）"
+            style={{ maxWidth: 360 }}
+          >
+            <InputNumber min={0} max={1} step={0.01} precision={2} style={{ width: "100%" }} />
+          </Form.Item>
           <Form.Item name="desc" label="描述">
             <Input />
           </Form.Item>

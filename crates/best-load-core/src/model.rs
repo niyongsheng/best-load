@@ -1,7 +1,7 @@
-//! 核心数据模型：命名与字段对齐 smartpacker（py3dbp 的 1:1 Rust 移植）。
+//! 核心数据模型：命名与字段对齐 smartpacker（应用需求驱动的 3D 装箱算法）。
 //!
 //! 算法字段直接沿用 smartpacker 的 `Bin`/`Item` 语义
-//! （width/height/depth/updown/level/loadbear/color），
+//! （width/height/depth/updown/level/loadbear/allowed_float_ratio/color），
 //! 在其上增加业务扩展字段（name/code/count/desc/remark）。
 //! 结构体带 `#[typeshare]` 属性，由 typeshare 生成 TS 类型
 //! （`react-ui/src/types/bindings.ts`），保证前后端类型同步。
@@ -62,6 +62,10 @@ pub struct Item {
     pub level: i32,
     /// 承重能力（越大越优先）
     pub loadbear: i32,
+    /// 允许底面悬空的比例（0..=1）：放置时要求底面支撑占比 ≥ 1 − 该值。
+    ///
+    /// 0 表示必须完全支撑，1 表示不限制悬空；UI 未指定时默认 0.25。
+    pub allowed_float_ratio: f64,
     /// 渲染颜色
     pub color: String,
     /// 件数（装箱时展开为多个货物实例）

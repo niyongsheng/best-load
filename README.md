@@ -15,9 +15,7 @@
 - **一键装箱** —— 勾选箱型与货物，选择策略规划计算
 - **3D 预览** —— react-three-fiber 交互式渲染
 
-## 快速开始
-
-前置：Rust ≥ 1.85、Node ≥ 20、pnpm ≥ 9。
+## 起步
 
 ```bash
 pnpm install                # 前端依赖（含 @tauri-apps/cli）

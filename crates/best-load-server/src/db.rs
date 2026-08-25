@@ -1,7 +1,7 @@
 //! SQLite 持久化：bin（箱型）/ item（货物）两张表。
 //!
-//! v1 无迁移框架：`CREATE TABLE IF NOT EXISTS` 直建。
-//! 字段与 `best_load_core::{Bin, Item}` 一一对应。
+//! v1 无迁移框架：`CREATE TABLE IF NOT EXISTS` 直建，`open()` 对缺列做轻量
+//! ALTER 补全（见 [`migrate`]）。字段与 `best_load_core::{Bin, Item}` 一一对应。
 
 use std::path::Path;
 
@@ -34,17 +34,40 @@ CREATE TABLE IF NOT EXISTS item (
   updown   INTEGER NOT NULL,
   level    INTEGER NOT NULL,
   loadbear INTEGER NOT NULL,
+  allowed_float_ratio REAL NOT NULL DEFAULT 0.25,
   color    TEXT NOT NULL DEFAULT '',
   count    INTEGER NOT NULL DEFAULT 1,
   remark   TEXT NOT NULL DEFAULT ''
 );
 ";
 
-/// 打开（必要时创建）数据库并初始化表结构。
+/// 打开（必要时创建）数据库并初始化表结构 + 轻量迁移。
 pub fn open(db_path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(db_path)?;
-    conn.execute_batch(SCHEMA)?;
+    init(&conn)?;
     Ok(conn)
+}
+
+/// 建表（IF NOT EXISTS）+ 缺列迁移。
+fn init(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(SCHEMA)?;
+    migrate(conn)
+}
+
+/// 轻量迁移：v1 的 item 表可能缺 `allowed_float_ratio` 列（0.2 新增），
+/// 存在旧库时用 ALTER 补齐，缺省 0.25（未指定悬空比例的旧数据取默认）。
+fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('item')")?;
+    let names: Vec<String> = stmt
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    if !names.iter().any(|n| n == "allowed_float_ratio") {
+        conn.execute(
+            "ALTER TABLE item ADD COLUMN allowed_float_ratio REAL NOT NULL DEFAULT 0.25",
+            [],
+        )?;
+    }
+    Ok(())
 }
 
 fn bin_from_row(row: &Row) -> rusqlite::Result<Bin> {
@@ -76,6 +99,7 @@ fn item_from_row(row: &Row) -> rusqlite::Result<Item> {
         updown: row.get("updown")?,
         level: row.get("level")?,
         loadbear: row.get("loadbear")?,
+        allowed_float_ratio: row.get("allowed_float_ratio")?,
         color: row.get("color")?,
         count: row.get("count")?,
         remark: row.get("remark")?,
@@ -141,8 +165,8 @@ pub fn list_items(conn: &Connection) -> rusqlite::Result<Vec<Item>> {
 
 pub fn insert_item(conn: &Connection, it: &Item) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO item (id, name, code, desc, width, height, depth, weight, updown, level, loadbear, color, count, remark)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        "INSERT INTO item (id, name, code, desc, width, height, depth, weight, updown, level, loadbear, allowed_float_ratio, color, count, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         (
             &it.id,
             &it.name,
@@ -155,6 +179,7 @@ pub fn insert_item(conn: &Connection, it: &Item) -> rusqlite::Result<()> {
             it.updown,
             it.level,
             it.loadbear,
+            it.allowed_float_ratio,
             &it.color,
             it.count,
             &it.remark,
@@ -166,8 +191,8 @@ pub fn insert_item(conn: &Connection, it: &Item) -> rusqlite::Result<()> {
 pub fn update_item(conn: &Connection, id: &str, it: &Item) -> rusqlite::Result<usize> {
     conn.execute(
         "UPDATE item SET name=?2, code=?3, desc=?4, width=?5, height=?6, depth=?7,
-         weight=?8, updown=?9, level=?10, loadbear=?11, color=?12, count=?13, remark=?14
-         WHERE id=?1",
+         weight=?8, updown=?9, level=?10, loadbear=?11, allowed_float_ratio=?12,
+         color=?13, count=?14, remark=?15 WHERE id=?1",
         (
             id,
             &it.name,
@@ -180,6 +205,7 @@ pub fn update_item(conn: &Connection, id: &str, it: &Item) -> rusqlite::Result<u
             it.updown,
             it.level,
             it.loadbear,
+            it.allowed_float_ratio,
             &it.color,
             it.count,
             &it.remark,
@@ -189,4 +215,76 @@ pub fn update_item(conn: &Connection, id: &str, it: &Item) -> rusqlite::Result<u
 
 pub fn delete_item(conn: &Connection, id: &str) -> rusqlite::Result<usize> {
     conn.execute("DELETE FROM item WHERE id=?1", [id])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 旧库(v1,item 表无 allowed_float_ratio)init 后列被 ALTER 补上,
+    /// 旧数据行取默认 0.25。
+    #[test]
+    fn migrate_adds_allowed_float_ratio_to_old_item_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        // v1 schema：item 表无 allowed_float_ratio 列，含一行旧数据
+        conn.execute_batch(
+            "CREATE TABLE item (
+               id TEXT PRIMARY KEY,
+               name TEXT NOT NULL,
+               code TEXT NOT NULL,
+               desc TEXT NOT NULL DEFAULT '',
+               width REAL NOT NULL,
+               height REAL NOT NULL,
+               depth REAL NOT NULL,
+               weight REAL NOT NULL,
+               updown INTEGER NOT NULL,
+               level INTEGER NOT NULL,
+               loadbear INTEGER NOT NULL,
+               color TEXT NOT NULL DEFAULT '',
+               count INTEGER NOT NULL DEFAULT 1,
+               remark TEXT NOT NULL DEFAULT ''
+             );
+             INSERT INTO item (id, name, code, desc, width, height, depth, weight,
+                               updown, level, loadbear, color, count, remark)
+             VALUES ('legacy', '旧货', '', '', 10, 10, 10, 1, 1, 0, 5, '#fff', 1, '');",
+        )
+        .unwrap();
+
+        init(&conn).unwrap();
+
+        let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('item')").unwrap();
+        let names: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(names.contains(&"allowed_float_ratio".to_string()));
+
+        let allowed: f64 = conn
+            .query_row(
+                "SELECT allowed_float_ratio FROM item WHERE id='legacy'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(allowed, 0.25, "旧数据缺省 0.25");
+    }
+
+    /// 新库直接建表后 allowed_float_ratio 已是 schema 一部分,init 幂等。
+    #[test]
+    fn init_idempotent_on_fresh_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        init(&conn).unwrap();
+        init(&conn).unwrap(); // 二次执行不再重复 ALTER/建表
+        let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('item')").unwrap();
+        let names: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            names.iter().filter(|n| *n == "allowed_float_ratio").count(),
+            1
+        );
+    }
 }

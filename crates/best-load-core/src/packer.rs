@@ -1,8 +1,9 @@
-//! Packer 主调度：业务字段展开 → 调 smartpacker（py3dbp 1:1 移植）→ 结果聚合。
+//! Packer 主调度：业务字段展开 → 调 smartpacker（应用需求驱动）→ 结果聚合。
 //!
 //! 与旧版占位贪心实现的关键差异：
 //! - 多箱语义正确：每件货物只装一次（`distribute_items`），按箱依次分配；
-//! - 货物 `count`/箱型 `count` 在算法侧展开为独立实例（编号 `id#序号`）。
+//! - 货物 `count`/箱型 `count` 在算法侧展开为独立实例（编号 `id#序号`）；
+//! - 每件货物的 `allowed_float_ratio`（允许悬空比例）原样传给 smartpacker。
 
 use smartpacker::{Bin as SPBin, Item as SPItem, ItemType, PackOptions, Packer};
 use std::fmt;
@@ -39,6 +40,12 @@ pub fn validate_item(it: &Item) -> Result<(), PackError> {
     }
     if it.count == 0 {
         return Err(PackError(format!("货物「{}」数量必须至少为 1", it.name)));
+    }
+    if !(0.0..=1.0).contains(&it.allowed_float_ratio) {
+        return Err(PackError(format!(
+            "货物「{}」允许悬空比例必须在 0 到 1 之间",
+            it.name
+        )));
     }
     Ok(())
 }
@@ -109,6 +116,7 @@ pub fn pack(input: &PackInput) -> Result<PackOutput, PackError> {
                 it.loadbear,
                 it.updown,
                 it.color.clone(),
+                it.allowed_float_ratio,
             ));
         }
     }
