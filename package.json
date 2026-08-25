@@ -1,0 +1,14 @@
+{
+  "name": "best-load",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev:ui": "pnpm --dir react-ui dev",
+    "build:ui": "pnpm --dir react-ui build",
+    "tauri": "cd crates/tauri-shell && tauri",
+    "types:gen": "typeshare crates/best-load-core/src --lang=typescript --output-file=react-ui/src/types/bindings.ts"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.11.4"
+  }
+}

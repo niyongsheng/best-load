@@ -1,0 +1,246 @@
+import { useMemo, useState } from "react";
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Empty,
+  Select,
+  Space,
+  Statistic,
+  Table,
+  Tabs,
+  Tag,
+  Typography,
+} from "antd";
+import { CaretRightOutlined, StopOutlined } from "@ant-design/icons";
+import type { ColumnsType } from "antd/es/table";
+import type { Bin, Item } from "../types/bindings";
+import { selectTotalCount, useAppStore } from "../stores/useAppStore";
+import { PackView } from "../three-view/PackView";
+
+/** 软提示阈值：选中货物展开件数超过该值时提示可能较慢。 */
+const SOFT_CAP = 500;
+
+const binColumns: ColumnsType<Bin> = [
+  { title: "名称", dataIndex: "name" },
+  {
+    title: "尺寸 W×H×D",
+    width: 150,
+    render: (_, r) => `${r.width}×${r.height}×${r.depth}`,
+  },
+  { title: "数量", dataIndex: "count", width: 55 },
+];
+
+const itemColumns: ColumnsType<Item> = [
+  { title: "名称", dataIndex: "name" },
+  {
+    title: "尺寸 W×H×D",
+    width: 150,
+    render: (_, r) => `${r.width}×${r.height}×${r.depth}`,
+  },
+  { title: "件数", dataIndex: "count", width: 55 },
+];
+
+/** 装箱规划：勾选箱型/货物 → 选策略 → 计算 → 3D 预览 + 未装箱清单。 */
+export function PackingPage() {
+  const { message } = App.useApp();
+  const bins = useAppStore((s) => s.bins);
+  const items = useAppStore((s) => s.items);
+  const selectedBinIds = useAppStore((s) => s.selectedBinIds);
+  const selectedItemIds = useAppStore((s) => s.selectedItemIds);
+  const setSelectedBinIds = useAppStore((s) => s.setSelectedBinIds);
+  const setSelectedItemIds = useAppStore((s) => s.setSelectedItemIds);
+  const strategy = useAppStore((s) => s.strategy);
+  const setStrategy = useAppStore((s) => s.setStrategy);
+  const output = useAppStore((s) => s.output);
+  const packing = useAppStore((s) => s.packing);
+  const runPack = useAppStore((s) => s.runPack);
+  const abortPack = useAppStore((s) => s.abortPack);
+  const totalCount = useAppStore(selectTotalCount);
+
+  const [activeBin, setActiveBin] = useState(0);
+
+  const canRun = selectedBinIds.length > 0 && selectedItemIds.length > 0 && !packing;
+
+  const onRun = async () => {
+    try {
+      await runPack();
+      setActiveBin(0);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  /** 全局未装箱清单：`id#i` 按业务 id 聚合计数 → "名称 ×n"。 */
+  const unpackedGroups = useMemo(() => {
+    const countById = new Map<string, number>();
+    for (const raw of output?.unplaced_item_ids ?? []) {
+      const id = raw.replace(/#\d+$/, "");
+      countById.set(id, (countById.get(id) ?? 0) + 1);
+    }
+    return [...countById.entries()].map(([id, n]) => {
+      const it = items.find((x) => x.id === id);
+      return { id, n, label: it ? it.name : id, color: it?.color || undefined };
+    });
+  }, [output, items]);
+
+  const current = output?.results[Math.min(activeBin, (output?.results.length ?? 1) - 1)];
+
+  return (
+    <div style={{ display: "flex", gap: 16, alignItems: "stretch" }}>
+      {/* 左：选择与策略 */}
+      <div style={{ width: 460, flexShrink: 0, display: "flex", flexDirection: "column", gap: 12 }}>
+        <Card title="选择箱型" size="small">
+          <Table
+            size="small"
+            rowKey="id"
+            dataSource={bins}
+            columns={binColumns}
+            pagination={false}
+            scroll={{ y: 180 }}
+            rowSelection={{
+              selectedRowKeys: selectedBinIds,
+              onChange: (keys) => setSelectedBinIds(keys as string[]),
+            }}
+          />
+        </Card>
+        <Card title="选择货物" size="small">
+          <Table
+            size="small"
+            rowKey="id"
+            dataSource={items}
+            columns={itemColumns}
+            pagination={false}
+            scroll={{ y: 180 }}
+            rowSelection={{
+              selectedRowKeys: selectedItemIds,
+              onChange: (keys) => setSelectedItemIds(keys as string[]),
+            }}
+          />
+        </Card>
+        <Card title="装箱策略" size="small">
+          <Space wrap>
+            <Select
+              style={{ width: 130 }}
+              value={strategy.bigger_first}
+              onChange={(v) => setStrategy({ ...strategy, bigger_first: v })}
+              options={[
+                { value: true, label: "大件优先" },
+                { value: false, label: "小件优先" },
+              ]}
+            />
+            <Select
+              style={{ width: 110 }}
+              value={strategy.put_type}
+              onChange={(v) => setStrategy({ ...strategy, put_type: v })}
+              options={[
+                { value: 1, label: "一般装载" },
+                { value: 2, label: "顶开装载" },
+              ]}
+            />
+            {packing ? (
+              <Button danger icon={<StopOutlined />} onClick={abortPack}>
+                中断
+              </Button>
+            ) : (
+              <Button
+                type="primary"
+                icon={<CaretRightOutlined />}
+                disabled={!canRun}
+                onClick={() => void onRun()}
+              >
+                执行装箱
+              </Button>
+            )}
+          </Space>
+          {totalCount > SOFT_CAP && (
+            <Alert
+              style={{ marginTop: 8 }}
+              type="warning"
+              showIcon
+              message={`共 ${totalCount} 件货物，计算可能较慢，可随时中断`}
+            />
+          )}
+        </Card>
+      </div>
+
+      {/* 右：结果与 3D 预览 */}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {!output ? (
+          <Card size="small" style={{ height: "100%" }}>
+            <Empty
+              style={{ marginTop: 80 }}
+              description={
+                packing ? "计算中…" : "勾选箱型与货物后执行装箱"
+              }
+            />
+          </Card>
+        ) : (
+          <Card
+            size="small"
+            style={{ height: "100%", display: "flex", flexDirection: "column" }}
+            styles={{ body: { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 } }}
+            title={
+              output.results.length > 1 ? (
+                <Tabs
+                  size="small"
+                  activeKey={String(activeBin)}
+                  onChange={(k) => setActiveBin(Number(k))}
+                  items={output.results.map((r, i) => ({
+                    key: String(i),
+                    label: `${r.bin_name} ${i + 1}号箱`,
+                  }))}
+                />
+              ) : (
+                <span>{output.results[0]?.bin_name ?? "装箱结果"}</span>
+              )
+            }
+          >
+            {current && (
+              <>
+                <Space size="large" style={{ marginBottom: 8 }}>
+                  <Statistic
+                    title="体积利用率"
+                    value={current.utilization * 100}
+                    precision={1}
+                    suffix="%"
+                  />
+                  <Statistic
+                    title="载重"
+                    value={current.total_weight}
+                    precision={2}
+                    suffix={`/ ${current.max_weight} kg`}
+                  />
+                  <Statistic title="已装件数" value={current.placed_items.length} />
+                  <Statistic
+                    title="未装件数"
+                    value={output.unplaced_item_ids.length}
+                    valueStyle={
+                      output.unplaced_item_ids.length > 0 ? { color: "#cf1322" } : undefined
+                    }
+                  />
+                </Space>
+                <div style={{ flex: 1, minHeight: 320 }}>
+                  <PackView result={current} />
+                </div>
+                {unpackedGroups.length > 0 && (
+                  <div style={{ marginTop: 8 }}>
+                    <Typography.Text strong>未装箱：</Typography.Text>
+                    <Space size={[4, 4]} wrap>
+                      {unpackedGroups.map((g) => (
+                        <Tag key={g.id} color={g.color ?? "red"}>
+                          {g.label} ×{g.n}
+                        </Tag>
+                      ))}
+                    </Space>
+                  </div>
+                )}
+              </>
+            )}
+          </Card>
+        )}
+      </div>
+    </div>
+  );
+}
