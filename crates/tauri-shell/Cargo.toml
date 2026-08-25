@@ -1,0 +1,20 @@
+[package]
+name = "tauri-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "best-load Tauri 应用壳：启动时拉起本地 HTTP 服务"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
+best-load-core = { path = "../best-load-core" }
+best-load-server = { path = "../best-load-server" }
+
+[lib]
+name = "tauri_shell_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
