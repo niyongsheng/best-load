@@ -1,8 +1,81 @@
-import { useEffect, useMemo, useState } from "react";
-import { Canvas } from "@react-three/fiber";
-import { Edges, Grid, OrbitControls, useCursor } from "@react-three/drei";
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+import { Canvas, useThree } from "@react-three/fiber";
+import { Edges, Grid, OrbitControls, OrthographicCamera, useCursor } from "@react-three/drei";
+import { Button, Segmented } from "antd";
+import { CameraOutlined } from "@ant-design/icons";
 import type { BinPackResult, PlacedItem } from "../types/bindings";
 import { InstancedBoxes } from "./InstancedBoxes";
+
+/** 视图模式：透视 + 三种正交投影 */
+type ViewMode = "persp" | "top" | "front" | "right";
+
+const VIEW_OPTIONS = [
+  { label: "透视", value: "persp" },
+  { label: "俯视", value: "top" },
+  { label: "正视", value: "front" },
+  { label: "右视", value: "right" },
+];
+
+interface ViewConfig {
+  position: [number, number, number];
+  up: [number, number, number];
+  /** 正交视锥基准边（透视视图不用，为 0） */
+  fit: number;
+}
+
+/** 各视图机位：俯视 up=-z 使 x 右 / z 下（俯视平面图）；右视前侧朝左（第三角投影惯例） */
+function getViewConfig(view: ViewMode, r: BinPackResult, dist: number): ViewConfig {
+  const cx = r.width / 2;
+  const cy = r.height / 2;
+  const cz = r.depth / 2;
+  switch (view) {
+    case "top":
+      return { position: [cx, cy + dist, cz], up: [0, 0, -1], fit: Math.max(r.width, r.depth) };
+    case "front":
+      return { position: [cx, cy, cz + dist], up: [0, 1, 0], fit: Math.max(r.width, r.height) };
+    case "right":
+      return { position: [cx + dist, cy, cz], up: [0, 1, 0], fit: Math.max(r.depth, r.height) };
+    default:
+      // 透视沿用初始机位比例（0.5 * 2.2 : 1.9 = 0.8636）
+      return { position: [dist, dist * (1.9 / 2.2), dist], up: [0, 1, 0], fit: 0 };
+  }
+}
+
+/** 相机驱动：切视图/切箱时重设机位与视锥；target 跟进 OrbitControls（绕箱体中心旋转） */
+function CameraRig({ config, center }: { config: ViewConfig; center: [number, number, number] }) {
+  const camera = useThree((s) => s.camera);
+  const controls = useThree((s) => s.controls);
+  const size = useThree((s) => s.size);
+
+  useEffect(() => {
+    camera.position.set(...config.position);
+    camera.up.set(...config.up);
+    camera.lookAt(...center);
+    const o = camera as THREE.OrthographicCamera;
+    if (o.isOrthographicCamera) {
+      // 视锥自适应 canvas 宽高比：以 1.2 倍箱体周长径为基准
+      const aspect = size.width / size.height;
+      const half = config.fit * 0.6;
+      o.left = -half * Math.max(1, aspect);
+      o.right = half * Math.max(1, aspect);
+      o.top = half * Math.max(1, 1 / aspect);
+      o.bottom = -half * Math.max(1, 1 / aspect);
+      o.updateProjectionMatrix();
+    }
+  }, [camera, config, center, size]);
+
+  // 相机切换（正交 ⇄ 透视）会让 drei 重建 OrbitControls，本 effect 依赖 controls 身份，
+  // 重建完成后自动把 target 应用到新实例（依赖数组里 controls 变化时二次运行）
+  useEffect(() => {
+    if (!controls) return;
+    const c = controls as unknown as { target: THREE.Vector3; update: () => void };
+    c.target.set(...center);
+    c.update();
+  }, [controls, center]);
+
+  return null;
+}
 
 /** 选中/悬停轮廓：单独 mesh（微放大 + 描边），不干扰 instancedMesh 基础色。
  * 注：rotation_type 暂未参与 3D 渲染（历史行为），轮廓保持轴对齐即可；
@@ -39,7 +112,25 @@ export interface PackViewProps {
 export function PackView({ result, previewItems, selectedStep, onSelectStep }: PackViewProps) {
   const size = result ? Math.max(result.width, result.height, result.depth) : 100;
   const binColor = result && result.bin_color ? result.bin_color : "#3b82f6";
+  const [view, setView] = useState<ViewMode>("persp");
   const [hoveredStep, setHoveredStep] = useState<number | undefined>();
+  const glRef = useRef<THREE.WebGLRenderer | null>(null);
+
+  const center = useMemo<[number, number, number]>(
+    () => (result ? [result.width / 2, result.height / 2, result.depth / 2] : [0, 0, 0]),
+    [result],
+  );
+  const viewConfig = useMemo(
+    () =>
+      result
+        ? getViewConfig(view, result, size * 2.2)
+        : getViewConfig(
+            "persp",
+            { width: 100, height: 100, depth: 100 } as unknown as BinPackResult,
+            220,
+          ),
+    [view, result, size],
+  );
 
   /** 全量清单 step → item 映射：高亮查找不受滑块切片影响 */
   const stepMap = useMemo(() => new Map((result?.placed_items ?? []).map((p) => [p.step, p])), [result]);
@@ -48,52 +139,81 @@ export function PackView({ result, previewItems, selectedStep, onSelectStep }: P
   useEffect(() => setHoveredStep(undefined), [previewItems]);
   useCursor(hoveredStep !== undefined);
 
+  const takeScreenshot = () => {
+    const gl = glRef.current;
+    if (!gl) return;
+    const a = document.createElement("a");
+    a.href = gl.domElement.toDataURL("image/png");
+    a.download = "装箱方案.png";
+    a.click();
+  };
+
   const hoveredItem =
     hoveredStep !== selectedStep && hoveredStep != null ? stepMap.get(hoveredStep) : undefined;
 
   return (
-    <Canvas
-      camera={{ position: [size * 2.2, size * 1.9, size * 2.2], fov: 50, near: 1, far: size * 20 }}
-      style={{ background: "#14161a" }}
-    >
-      <color attach="background" args={["#14161a"]} />
-      <ambientLight intensity={0.6} />
-      <directionalLight position={[size, size * 1.5, size]} intensity={1.5} />
-
-      {/* 坐标轴：红 x / 绿 y / 蓝 z，便于核对坐标系 */}
-      <axesHelper args={[size * 0.4]} />
-
-      {result && (
-        <>
-          {/* 箱体线框 */}
-          <mesh position={[result.width / 2, result.height / 2, result.depth / 2]}>
-            <boxGeometry args={[result.width, result.height, result.depth]} />
-            <meshBasicMaterial wireframe color={binColor} transparent opacity={0.35} />
-          </mesh>
-          <Grid
-            args={[size * 2, size * 2]}
-            cellColor="#2a2e35"
-            sectionColor="#3a3f47"
-            position={[result.width / 2, 0, result.depth / 2]}
-          />
-        </>
-      )}
-
-      {result && previewItems && (
-        <InstancedBoxes
-          items={previewItems}
-          onSelect={(step) => onSelectStep?.(step)}
-          onHover={(step) => setHoveredStep(step)}
+    <div style={{ position: "relative", width: "100%", height: "100%" }}>
+      {/* 工具栏：视图切换 + 截图（悬浮于 3D 之上，不占布局） */}
+      <div style={{ position: "absolute", top: 8, left: 8, zIndex: 10, display: "flex", gap: 8 }}>
+        <Segmented
+          size="small"
+          value={view}
+          onChange={(v) => setView(v as ViewMode)}
+          options={VIEW_OPTIONS}
         />
-      )}
+        <Button size="small" icon={<CameraOutlined />} onClick={takeScreenshot}>
+          截图
+        </Button>
+      </div>
+      <Canvas
+        camera={{ position: [size * 2.2, size * 1.9, size * 2.2], fov: 50, near: 1, far: size * 20 }}
+        gl={{ preserveDrawingBuffer: true }}
+        onCreated={({ gl }) => {
+          glRef.current = gl;
+        }}
+        style={{ background: "#14161a" }}
+      >
+        <color attach="background" args={["#14161a"]} />
+        <ambientLight intensity={0.6} />
+        <directionalLight position={[size, size * 1.5, size]} intensity={1.5} />
 
-      {/* 选中/悬停轮廓：来自全量清单（滑块拖到 0 时选中件仍可见） */}
-      {selectedStep != null ? (
-        <SelectedOutline item={stepMap.get(selectedStep)} color="#ffd43b" opacity={0.45} />
-      ) : null}
-      {hoveredItem ? <SelectedOutline item={hoveredItem} color="#ffffff" opacity={0.25} /> : null}
+        {/* 坐标轴：红 x / 绿 y / 蓝 z，便于核对坐标系 */}
+        <axesHelper args={[size * 0.4]} />
 
-      <OrbitControls makeDefault />
-    </Canvas>
+        {result && (
+          <>
+            {/* 箱体线框 */}
+            <mesh position={[result.width / 2, result.height / 2, result.depth / 2]}>
+              <boxGeometry args={[result.width, result.height, result.depth]} />
+              <meshBasicMaterial wireframe color={binColor} transparent opacity={0.35} />
+            </mesh>
+            <Grid
+              args={[size * 2, size * 2]}
+              cellColor="#2a2e35"
+              sectionColor="#3a3f47"
+              position={[result.width / 2, 0, result.depth / 2]}
+            />
+          </>
+        )}
+
+        {result && previewItems && (
+          <InstancedBoxes
+            items={previewItems}
+            onSelect={(step) => onSelectStep?.(step)}
+            onHover={(step) => setHoveredStep(step)}
+          />
+        )}
+
+        {/* 选中/悬停轮廓：来自全量清单（滑块拖到 0 时选中件仍可见） */}
+        {selectedStep != null ? (
+          <SelectedOutline item={stepMap.get(selectedStep)} color="#ffd43b" opacity={0.45} />
+        ) : null}
+        {hoveredItem ? <SelectedOutline item={hoveredItem} color="#ffffff" opacity={0.25} /> : null}
+
+        {view !== "persp" && <OrthographicCamera makeDefault manual near={1} far={size * 20} />}
+        <CameraRig config={viewConfig} center={center} />
+        <OrbitControls makeDefault maxDistance={size * 8} minDistance={1} />
+      </Canvas>
+    </div>
   );
 }
