@@ -1,0 +1,172 @@
+//! pack() 集成测试：多箱分发、count 展开、输入校验。
+
+use best_load_core::{pack, Bin, Item, PackInput, PackStrategy};
+
+fn strategy() -> PackStrategy {
+    PackStrategy {
+        bigger_first: true,
+        put_type: 1,
+    }
+}
+
+fn bin(id: &str, w: f64, h: f64, d: f64, max_weight: f64, count: u32) -> Bin {
+    Bin {
+        id: id.to_string(),
+        name: id.to_string(),
+        code: String::new(),
+        desc: String::new(),
+        width: w,
+        height: h,
+        depth: d,
+        max_weight,
+        color: String::new(),
+        count,
+        remark: String::new(),
+    }
+}
+
+fn item(
+    id: &str,
+    w: f64,
+    h: f64,
+    d: f64,
+    weight: f64,
+    updown: bool,
+    count: u32,
+) -> Item {
+    Item {
+        id: id.to_string(),
+        name: id.to_string(),
+        code: String::new(),
+        desc: String::new(),
+        width: w,
+        height: h,
+        depth: d,
+        weight,
+        updown,
+        level: 1,
+        loadbear: 100,
+        color: String::new(),
+        count,
+        remark: String::new(),
+    }
+}
+
+fn input(bins: Vec<Bin>, items: Vec<Item>) -> PackInput {
+    PackInput {
+        bins,
+        items,
+        strategy: strategy(),
+    }
+}
+
+/// 单箱两件全装下：坐标落在容器内、利用率正确。
+#[test]
+fn single_bin_two_items_all_placed() {
+    let out = pack(&input(
+        vec![bin("b1", 100.0, 100.0, 100.0, 1000.0, 1)],
+        vec![
+            item("i1", 50.0, 50.0, 50.0, 10.0, true, 1),
+            item("i2", 40.0, 40.0, 40.0, 5.0, true, 1),
+        ],
+    ))
+    .expect("pack ok");
+
+    assert_eq!(out.results.len(), 1);
+    let r = &out.results[0];
+    assert_eq!(r.placed_items.len(), 2);
+    assert!(r.unplaced_item_ids.is_empty());
+    assert!(out.unplaced_item_ids.is_empty());
+
+    let (vol, bin_vol) = (
+        50.0f64.powi(3) + 40.0f64.powi(3),
+        100.0f64.powi(3),
+    );
+    assert!((r.utilization - vol / bin_vol).abs() < 1e-9);
+    assert!((r.total_weight - 15.0).abs() < 1e-9);
+
+    for p in &r.placed_items {
+        assert!(p.x >= 0.0 && p.y >= 0.0 && p.z >= 0.0);
+        assert!(p.x + p.width <= 100.0 + 1e-6);
+        assert!(p.y + p.height <= 100.0 + 1e-6);
+        assert!(p.z + p.depth <= 100.0 + 1e-6);
+    }
+}
+
+/// count 展开：5 件同型货，单箱只装得下 3 件，剩余进全局未装箱清单。
+#[test]
+fn count_expansion_and_unplaced() {
+    // 箱 100x100x100，货 50x50x100：每箱至多 2 件（100/50=2 沿 x）；
+    // 换成 60x60x60 货：100 箱里最多 1 件。用后者，count=3 → 装 1 剩 2。
+    let out = pack(&input(
+        vec![bin("b1", 100.0, 100.0, 100.0, 1000.0, 1)],
+        vec![item("big", 60.0, 60.0, 60.0, 10.0, true, 3)],
+    ))
+    .expect("pack ok");
+
+    let r = &out.results[0];
+    assert_eq!(r.placed_items.len(), 1);
+    assert_eq!(r.placed_items[0].item_id, "big");
+    // 全局未装箱含 2 件（展开编号 big#x）
+    assert_eq!(out.unplaced_item_ids.len(), 2);
+    assert!(out
+        .unplaced_item_ids
+        .iter()
+        .all(|id| id.starts_with("big#")));
+}
+
+/// 多箱分发：2 个 10³ 箱 + 2 件 10³ 货 → 每箱恰好 1 件（每件只装一次）。
+#[test]
+fn multi_bin_distribution_each_item_once() {
+    let out = pack(&input(
+        vec![
+            bin("b1", 10.0, 10.0, 10.0, 100.0, 1),
+            bin("b2", 10.0, 10.0, 10.0, 100.0, 1),
+        ],
+        vec![
+            item("i1", 10.0, 10.0, 10.0, 5.0, true, 1),
+            item("i2", 10.0, 10.0, 10.0, 5.0, true, 1),
+        ],
+    ))
+    .expect("pack ok");
+
+    let total_placed: usize = out.results.iter().map(|r| r.placed_items.len()).sum();
+    assert_eq!(total_placed, 2);
+    assert!(out.results.iter().all(|r| r.placed_items.len() == 1));
+    assert!(out.unplaced_item_ids.is_empty());
+}
+
+/// 同箱型 count=2：展开为 2 个箱子。
+#[test]
+fn bin_count_expansion() {
+    let out = pack(&input(
+        vec![bin("b1", 10.0, 10.0, 10.0, 100.0, 2)],
+        vec![item("i1", 10.0, 10.0, 10.0, 5.0, true, 2)],
+    ))
+    .expect("pack ok");
+
+    assert_eq!(out.results.len(), 2);
+    assert_eq!(out.results[0].bin_id, "b1");
+    assert_eq!(out.results[1].bin_id, "b1");
+    assert!(out.unplaced_item_ids.is_empty());
+}
+
+/// 输入校验：尺寸/数量为 0 应报错。
+#[test]
+fn validation_errors() {
+    let mut bad_bin = input(
+        vec![bin("b1", 0.0, 10.0, 10.0, 100.0, 1)],
+        vec![item("i1", 5.0, 5.0, 5.0, 5.0, true, 1)],
+    );
+    assert!(pack(&bad_bin).is_err());
+
+    bad_bin.bins[0].width = 10.0;
+    bad_bin.bins[0].count = 0;
+    assert!(pack(&bad_bin).is_err());
+
+    let bad_item = input(
+        vec![bin("b1", 10.0, 10.0, 10.0, 100.0, 1)],
+        vec![item("i1", 5.0, 5.0, 5.0, 5.0, true, 0)],
+    );
+    assert!(pack(&bad_item).is_err());
+}

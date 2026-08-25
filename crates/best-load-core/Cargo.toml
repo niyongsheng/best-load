@@ -1,0 +1,12 @@
+[package]
+name = "best-load-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "3D 装箱核心算法库（基于 smartpacker / py3dbp 语义）"
+repository = "https://github.com/niyongsheng/best-load"
+
+[dependencies]
+serde.workspace = true
+typeshare.workspace = true
+smartpacker = { version = "0.1", features = ["serde"] }
