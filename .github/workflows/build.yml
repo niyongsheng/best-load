@@ -1,0 +1,181 @@
+name: Build & Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  build-mac-arm:
+    name: Build (macOS ARM)
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        run: pnpm install
+
+      # CI 上没有本地 SmartPacker,按约定改用 crates.io 已发布的 smartpacker
+      # (见 crates/best-load-core/Cargo.toml 注释:对外发版时改回 version = "0.2")
+      - name: Use published smartpacker
+        run: |
+          sed -i 's#smartpacker = { path = "[^"]*"#smartpacker = { version = "0.2"#' crates/best-load-core/Cargo.toml
+          cargo update -p smartpacker
+
+      - name: Build Tauri app (DMG)
+        run: pnpm tauri build
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: BestLoad-macOS-ARM
+          path: target/release/bundle/dmg/*.dmg
+          compression-level: 0
+
+  build-win-x86:
+    name: Build (Windows x86_64)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Use published smartpacker
+        shell: bash
+        run: |
+          sed -i 's#smartpacker = { path = "[^"]*"#smartpacker = { version = "0.2"#' crates/best-load-core/Cargo.toml
+          cargo update -p smartpacker
+
+      - name: Build Tauri app (MSI / NSIS)
+        run: pnpm tauri build
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: BestLoad-Windows-x86_64
+          path: |
+            target/release/bundle/msi/*.msi
+            target/release/bundle/nsis/*.exe
+          compression-level: 0
+
+  build-linux-x86:
+    name: Build (Linux x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Use published smartpacker
+        run: |
+          sed -i 's#smartpacker = { path = "[^"]*"#smartpacker = { version = "0.2"#' crates/best-load-core/Cargo.toml
+          cargo update -p smartpacker
+
+      - name: Build Tauri app (deb / rpm)
+        run: pnpm tauri build --bundles deb,rpm
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: BestLoad-Linux-x86_64
+          path: target/release/bundle/
+          compression-level: 0
+
+  # ─── GitHub Release ───
+  release:
+    name: Create Release
+    needs: [build-mac-arm, build-win-x86, build-linux-x86]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: BestLoad ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            BestLoad-macOS-ARM/*.dmg
+            BestLoad-Windows-x86_64/msi/*.msi
+            BestLoad-Windows-x86_64/nsis/*.exe
+            BestLoad-Linux-x86_64/deb/*.deb
+            BestLoad-Linux-x86_64/rpm/*.rpm
