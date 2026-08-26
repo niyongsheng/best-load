@@ -3,19 +3,14 @@ import * as THREE from "three";
 import { Canvas, useThree } from "@react-three/fiber";
 import { Edges, Grid, OrbitControls, OrthographicCamera, useCursor } from "@react-three/drei";
 import { Button, Segmented } from "antd";
-import { CameraOutlined } from "@ant-design/icons";
+import { CameraOutlined, ColumnHeightOutlined } from "@ant-design/icons";
 import type { BinPackResult, PlacedItem } from "../types/bindings";
+import { useT } from "../i18n/useT";
 import { InstancedBoxes } from "./InstancedBoxes";
+import { Ruler } from "./Ruler";
 
 /** 视图模式：透视 + 三种正交投影 */
 type ViewMode = "persp" | "top" | "front" | "right";
-
-const VIEW_OPTIONS = [
-  { label: "透视", value: "persp" },
-  { label: "俯视", value: "top" },
-  { label: "正视", value: "front" },
-  { label: "右视", value: "right" },
-];
 
 interface ViewConfig {
   position: [number, number, number];
@@ -114,11 +109,26 @@ export interface PackViewProps {
  * 坐标系与 py3dbp 对齐（x 右 / y 上 / z 前），three.js 无需转置。
  */
 export function PackView({ result, previewItems, selectedStep, onSelectStep }: PackViewProps) {
+  const t = useT();
   const size = result ? Math.max(result.width, result.height, result.depth) : 100;
   const binColor = result && result.bin_color ? result.bin_color : "#3b82f6";
   const [view, setView] = useState<ViewMode>("persp");
+  const [showRuler, setShowRuler] = useState(true);
   const [hoveredStep, setHoveredStep] = useState<number | undefined>();
   const glRef = useRef<THREE.WebGLRenderer | null>(null);
+
+  /** 标尺轴向按视图裁剪：正交视图中与视线平行的轴会坍缩成一串数字 */
+  const rulerAxes = useMemo<ReadonlyArray<"x" | "y" | "z">>(
+    () =>
+      view === "front"
+        ? ["x", "y"]
+        : view === "right"
+          ? ["y", "z"]
+          : view === "top"
+            ? ["x", "z"]
+            : ["x", "y", "z"],
+    [view],
+  );
 
   const center = useMemo<[number, number, number]>(
     () => (result ? [result.width / 2, result.height / 2, result.depth / 2] : [0, 0, 0]),
@@ -148,27 +158,45 @@ export function PackView({ result, previewItems, selectedStep, onSelectStep }: P
     if (!gl) return;
     const a = document.createElement("a");
     a.href = gl.domElement.toDataURL("image/png");
-    a.download = "装箱方案.png";
+    a.download = t("view.screenshotFilename");
     a.click();
   };
 
   const hoveredItem =
     hoveredStep !== selectedStep && hoveredStep != null ? stepMap.get(hoveredStep) : undefined;
 
+  // 视图选项原为模块顶层常量,含 t 后在组件内构建(语言切换时更新)
+  const viewOptions = [
+    { label: t("view.perspective"), value: "persp" as ViewMode },
+    { label: t("view.top"), value: "top" as ViewMode },
+    { label: t("view.front"), value: "front" as ViewMode },
+    { label: t("view.right"), value: "right" as ViewMode },
+  ];
+
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
-      {/* 工具栏：视图切换 + 截图（悬浮于 3D 之上，不占布局） */}
+      {/* 工具栏：视图切换 + 标尺 + 截图（悬浮于 3D 之上，不占布局） */}
       <div style={{ position: "absolute", top: 8, left: 8, zIndex: 10, display: "flex", gap: 8 }}>
         <Segmented
           size="small"
           value={view}
           onChange={(v) => setView(v as ViewMode)}
-          options={VIEW_OPTIONS}
+          options={viewOptions}
         />
+        <Button
+          size="small"
+          type={showRuler ? "primary" : "default"}
+          icon={<ColumnHeightOutlined />}
+          onClick={() => setShowRuler((v) => !v)}
+        >
+          {t("view.ruler")}
+        </Button>
         <Button size="small" icon={<CameraOutlined />} onClick={takeScreenshot}>
-          截图
+          {t("view.screenshot")}
         </Button>
       </div>
+      {/* 3D 视口刻意不随应用主题切换:视口按 CAD 惯例保持暗色,
+          灯光/网格/棱线配色均为暗底调校,浅色货物在暗底上对比更清晰 */}
       <Canvas
         camera={{ position: [size * 2.2, size * 1.9, size * 2.2], fov: 50, near: 1, far: size * 20 }}
         gl={{ preserveDrawingBuffer: true }}
@@ -197,6 +225,15 @@ export function PackView({ result, previewItems, selectedStep, onSelectStep }: P
               sectionColor="#3a3f47"
               position={[result.width / 2, 0, result.depth / 2]}
             />
+            {/* 标尺：x/z/y 三轴刻度（与箱体结果联动，不受滑块切片影响） */}
+            {showRuler && (
+              <Ruler
+                width={result.width}
+                height={result.height}
+                depth={result.depth}
+                axes={rulerAxes}
+              />
+            )}
           </>
         )}
 
