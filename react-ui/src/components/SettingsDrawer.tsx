@@ -91,7 +91,7 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
             />
           </div>
         </div>
-          
+
         <div>
           <Typography.Text strong>{t("settings.about")}</Typography.Text>
           <Typography.Paragraph type="secondary" style={{ marginTop: 4, marginBottom: 8 }}>
