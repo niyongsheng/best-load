@@ -47,6 +47,10 @@ function CameraRig({ config, center }: { config: ViewConfig; center: [number, nu
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls);
   const size = useThree((s) => s.size);
+  // 注意：R3F 的 size 对象引用在每次 re-render 都会换新（内容不变），
+  // 依赖必须用数值（resize 才会变），否则 hover 等本地状态引发的 re-render
+  // 会重跑本 effect 把相机拉回初始机位（旋转/缩放自动“跳回”bug）。
+  const { width: sizeW, height: sizeH } = size;
 
   useEffect(() => {
     camera.position.set(...config.position);
@@ -55,7 +59,7 @@ function CameraRig({ config, center }: { config: ViewConfig; center: [number, nu
     const o = camera as THREE.OrthographicCamera;
     if (o.isOrthographicCamera) {
       // 视锥自适应 canvas 宽高比：以 1.2 倍箱体周长径为基准
-      const aspect = size.width / size.height;
+      const aspect = sizeW / sizeH;
       const half = config.fit * 0.6;
       o.left = -half * Math.max(1, aspect);
       o.right = half * Math.max(1, aspect);
@@ -63,7 +67,7 @@ function CameraRig({ config, center }: { config: ViewConfig; center: [number, nu
       o.bottom = -half * Math.max(1, 1 / aspect);
       o.updateProjectionMatrix();
     }
-  }, [camera, config, center, size]);
+  }, [camera, config, center, sizeW, sizeH]);
 
   // 相机切换（正交 ⇄ 透视）会让 drei 重建 OrbitControls，本 effect 依赖 controls 身份，
   // 重建完成后自动把 target 应用到新实例（依赖数组里 controls 变化时二次运行）
