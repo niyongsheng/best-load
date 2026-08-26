@@ -3,6 +3,34 @@ import type { Bin, Item, PackInput, PackOutput } from "../types/bindings";
 
 const BASE = "http://127.0.0.1:3787";
 
+/** 带错误分类的请求错误;code 供 describeApiError 映射为当前语言提示 */
+export type ApiErrorCode = "connection" | "http" | "server";
+
+export class ApiError extends Error {
+  readonly code: ApiErrorCode;
+  readonly status?: number;
+
+  /** 默认 message 为中文回退;用户可见文案由 describeApiError 按语言生成 */
+  constructor(code: ApiErrorCode, opts: { status?: number; serverMsg?: string } = {}) {
+    let msg: string;
+    switch (code) {
+      case "connection":
+        msg = "无法连接本地服务（127.0.0.1:3787），请确认应用已启动";
+        break;
+      case "http":
+        msg = `请求失败：${opts.status ?? ""}`;
+        break;
+      case "server":
+        msg = opts.serverMsg ?? "请求失败";
+        break;
+    }
+    super(msg);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = opts.status;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
@@ -12,17 +40,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
-    throw new Error("无法连接本地服务（127.0.0.1:3787），请确认应用已启动");
+    throw new ApiError("connection");
   }
   if (!res.ok) {
-    let msg = `请求失败：${res.status}`;
     try {
       const body = (await res.json()) as { error?: string };
-      if (body?.error) msg = body.error;
-    } catch {
-      /* body 非 JSON 时用默认消息 */
+      // server 文案是后端原文,由 describeApiError 透传不翻译
+      if (body?.error) throw new ApiError("server", { serverMsg: body.error });
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      /* body 非 JSON 时走默认消息 */
     }
-    throw new Error(msg);
+    throw new ApiError("http", { status: res.status });
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;

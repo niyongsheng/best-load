@@ -1,0 +1,151 @@
+/**
+ * 英文词典。以 Record<MessageKey, string> 注解强制与 zh.ts 键一一对应
+ * (漏翻/多余键均编译报错)。
+ */
+import type { MessageKey } from "./zh";
+
+export const en: Record<MessageKey, string> = {
+  // —— Common ——
+  "common.actions": "Actions",
+  "common.code": "Code",
+  "common.color": "Color",
+  "common.desc": "Description",
+  "common.name": "Name",
+  "common.pieces": "Pieces",
+  "common.qty": "Qty",
+  "common.remark": "Remark",
+  "common.required": "Required",
+  "common.yes": "Yes",
+  "common.no": "No",
+  "common.width": "Width (mm)",
+  "common.height": "Height (mm)",
+  "common.depth": "Depth (mm)",
+
+  // —— App shell ——
+  "app.loading": "Connecting to the local service…",
+  "app.title": "优载 · Packing Planner",
+  "error.loadFailed": "Failed to load local data: ",
+
+  // —— Page tabs ——
+  "page.bins": "Bin Types",
+  "page.items": "Items",
+  "page.packing": "Packing Planner",
+
+  // —— Settings drawer ——
+  "settings.title": "Settings",
+  "settings.theme": "Theme",
+  "settings.theme.light": "Light",
+  "settings.theme.dark": "Dark",
+  "settings.language": "Language",
+  "settings.lang.zh": "中文",
+  "settings.lang.en": "English",
+
+  // —— About ——
+  "settings.about": "About",
+  "about.intro": "A multi-bin, multi-item 3D packing planner desktop app, powered by the SmartPacker algorithm.",
+  "about.donate": "Donate",
+  "about.donate.desc": "If best-load helped you, please supporting developer.",
+  "about.repo": "Repository",
+  "about.repo.desc": "best-load open-source repo",
+  "about.smartpacker": "SmartPacker library",
+  "about.smartpacker.desc": "Packing algorithm core",
+
+  // —— Errors ——
+  "error.connection": "Cannot connect to the local service (127.0.0.1:3787). Make sure the app is running.",
+  "error.http": "Request failed: {n}",
+
+  // —— Action result messages ——
+  "msg.binUpdated": "Bin type updated",
+  "msg.binCreated": "Bin type added",
+  "msg.binPresetAdded": "Added \"{name}\" — edit to adjust",
+  "msg.itemUpdated": "Item updated",
+  "msg.itemCreated": "Item added",
+
+  // —— Bin manager ——
+  "bin.sizeWhd": "Size W×H×D (mm)",
+  "bin.maxWeightCol": "Max load (kg)",
+  "bin.deleteConfirm": "Delete this bin type?",
+  "bin.add": "Add bin type",
+  "bin.presets": "Presets",
+  "bin.editTitle": "Edit bin type",
+  "bin.createTitle": "Add bin type",
+  "bin.namePlaceholder": "e.g. 40HQ container",
+  "bin.codePlaceholder": "e.g. 40HQ",
+  "bin.maxWeight": "Max load (kg)",
+  "bin.presetTitle": "Standard Container Presets",
+  "bin.presetInner": "Inner Size L×H×W (mm)",
+  "bin.presetOuter": "Outer Size L×W×H (mm)",
+  "bin.presetVolume": "Volume (CBM)",
+  "bin.presetAdd": "Add",
+
+  // —— Item manager ——
+  "item.colSize": "Size L×W×H (mm)",
+  "item.weight": "Weight (kg)",
+  "item.updown": "Flipable",
+  "item.level": "Priority",
+  "item.loadbear": "Load capacity",
+  "item.floatRatio": "Float ratio",
+  "item.deleteConfirm": "Delete this item?",
+  "item.add": "Add item",
+  "item.editTitle": "Edit item",
+  "item.createTitle": "Add item",
+  "item.namePlaceholder": "e.g. Carton A",
+  "item.codePlaceholder": "e.g. SKU-001",
+  "item.length": "Length (mm)",
+  "item.updownLabel": "Allow flipping (6 rotations)",
+  "item.levelLabel": "Packing priority (small first)",
+  "item.loadbearLabel": "Load capacity",
+  "item.floatRatioLabel": "Allowed float ratio",
+  "item.floatRatioExtra": "Share of the bottom that may be unsupported: 0 = fully supported, 1 = unlimited (default 0.25)",
+
+  // —— Packing page ——
+  "pack.col.binSize": "Size W×H×D",
+  "pack.col.itemSize": "Size L×W×H",
+  "pack.col.binType": "Bin type",
+  "pack.col.boxes": "Boxes",
+  "pack.col.totalItems": "Total items",
+  "pack.col.placedVolume": "Placed volume (m³)",
+  "pack.col.utilization": "Fill (%)",
+  "pack.col.weight": "Weight (kg)",
+  "pack.col.maxWeight": "Max (kg)",
+  "pack.col.step": "No.",
+  "pack.col.rotation": "Rotation",
+  "pack.col.pos": "Position (x,y,z)",
+  "pack.selectBins": "Select bin types",
+  "pack.selectItems": "Select items",
+  "pack.strategy": "Packing strategy",
+  "pack.biggerFirst": "Larger first",
+  "pack.smallerFirst": "Smaller first",
+  "pack.generalLoad": "Standard loading",
+  "pack.topLoad": "Top-open loading",
+  "pack.abort": "Abort",
+  "pack.run": "Run packing",
+  "pack.slowTip": "{n} items selected; the calculation may be slow — you can abort anytime",
+  "pack.emptyComputing": "Computing…",
+  "pack.emptyIdle": "Select bin types and items, then run packing",
+  "pack.tabTitle": "{name} box #{n}",
+  "pack.resultFallback": "Packing result",
+  "pack.statUtilization": "Volume utilization",
+  "pack.statWeight": "Weight",
+  "pack.statWeightUtil": "Weight utilization",
+  "pack.statPlaced": "Placed items",
+  "pack.statUnplaced": "Total unplaced",
+  "pack.unplacedTooltip": "Total items that could not be packed (counted by expanded count); see the \"Unpacked\" tag below",
+  "pack.statsCollapse": "By-bin stats ({n} bin types)",
+  "pack.statsUnused": ", {m} with no items",
+  "pack.progress": "Packing progress",
+  "pack.sliderTooltip": "{n} pcs",
+  "pack.progressCount": "{a}/{b} pcs",
+  "pack.unpacked": "Unpacked:",
+  "pack.emptyResult": "None of the selected bin types can hold any items. Adjust the bin types or items on the left.",
+  "pack.listTitle": "Placed items ({n})",
+
+  // —— 3D view ——
+  "view.perspective": "Perspective",
+  "view.top": "Top",
+  "view.front": "Front",
+  "view.right": "Right",
+  "view.screenshot": "Screenshot",
+  "view.screenshotFilename": "packing-plan.png",
+  "view.ruler": "Ruler",
+};

@@ -1,0 +1,152 @@
+/**
+ * 中文词典(权威键集合)。
+ * MessageKey 由本文件推导,en.ts 以 Record<MessageKey, string> 约束,
+ * 漏翻/多键都能在编译期报错。`{name}` 为插值占位。
+ */
+export const zh = {
+  // —— 公共 ——
+  "common.actions": "操作",
+  "common.code": "编码",
+  "common.color": "颜色",
+  "common.desc": "描述",
+  "common.name": "名称",
+  "common.pieces": "件数",
+  "common.qty": "数量",
+  "common.remark": "备注",
+  "common.required": "必填",
+  "common.yes": "是",
+  "common.no": "否",
+  "common.width": "宽 (mm)",
+  "common.height": "高 (mm)",
+  "common.depth": "深 (mm)",
+
+  // —— 应用外壳 ——
+  "app.loading": "连接本地服务…",
+  "app.title": "优载 · 装箱规划",
+  "error.loadFailed": "加载本地数据失败：",
+
+  // —— 页面页签 ——
+  "page.bins": "箱型管理",
+  "page.items": "货物管理",
+  "page.packing": "装箱规划",
+
+  // —— 设置抽屉 ——
+  "settings.title": "设置",
+  "settings.theme": "主题",
+  "settings.theme.light": "亮色",
+  "settings.theme.dark": "暗色",
+  "settings.language": "语言",
+  "settings.lang.zh": "中文",
+  "settings.lang.en": "English",
+
+  // —— 关于 ——
+  "settings.about": "关于",
+  "about.intro": "多箱体、多货物 3D 装箱规划桌面应用，基于 SmartPacker 装箱算法。",
+  "about.donate": "打赏支持",
+  "about.donate.desc": "如果这个工具帮助到了你，欢迎支持开发者",
+  "about.repo": "代码仓库",
+  "about.repo.desc": "best-load 开源仓库",
+  "about.smartpacker": "算法仓库",
+  "about.smartpacker.desc": "装箱算法核心",
+
+  // —— 错误 ——
+  "error.connection": "无法连接本地服务（127.0.0.1:3787），请确认应用已启动",
+  "error.http": "请求失败：{n}",
+
+  // —— 操作结果消息 ——
+  "msg.binUpdated": "已更新箱型",
+  "msg.binCreated": "已新增箱型",
+  "msg.binPresetAdded": "已加入「{name}」，可编辑调整",
+  "msg.itemUpdated": "已更新货物",
+  "msg.itemCreated": "已新增货物",
+
+  // —— 箱型管理 ——
+  "bin.sizeWhd": "尺寸 W×H×D (mm)",
+  "bin.maxWeightCol": "载重 (kg)",
+  "bin.deleteConfirm": "删除该箱型？",
+  "bin.add": "新增箱型",
+  "bin.presets": "预置库",
+  "bin.editTitle": "编辑箱型",
+  "bin.createTitle": "新增箱型",
+  "bin.namePlaceholder": "如：40HQ 高柜",
+  "bin.codePlaceholder": "如：40HQ",
+  "bin.maxWeight": "核定载重 (kg)",
+  "bin.presetTitle": "预置标准货柜库",
+  "bin.presetInner": "内尺寸 长×高×宽 (mm)",
+  "bin.presetOuter": "外部尺寸 长×宽×高 (mm)",
+  "bin.presetVolume": "容积 (CBM)",
+  "bin.presetAdd": "加入",
+
+  // —— 货物管理 ——
+  "item.colSize": "尺寸 长×宽×高 (mm)",
+  "item.weight": "重量 (kg)",
+  "item.updown": "可倒放",
+  "item.level": "优先级",
+  "item.loadbear": "承重",
+  "item.floatRatio": "悬空比例",
+  "item.deleteConfirm": "删除该货物？",
+  "item.add": "新增货物",
+  "item.editTitle": "编辑货物",
+  "item.createTitle": "新增货物",
+  "item.namePlaceholder": "如：纸箱A",
+  "item.codePlaceholder": "如：SKU-001",
+  "item.length": "长 (mm)",
+  "item.updownLabel": "允许倒放（6 姿态旋转）",
+  "item.levelLabel": "装箱优先级（小先装）",
+  "item.loadbearLabel": "承重能力",
+  "item.floatRatioLabel": "允许悬空比例",
+  "item.floatRatioExtra": "允许底面悬空的占比：0 = 必须完全支撑，1 = 不限悬空（缺省 0.25）",
+
+  // —— 装箱规划页 ——
+  "pack.col.binSize": "尺寸 W×H×D",
+  "pack.col.itemSize": "尺寸 长×宽×高",
+  "pack.col.binType": "箱型",
+  "pack.col.boxes": "箱数",
+  "pack.col.totalItems": "总件数",
+  "pack.col.placedVolume": "已装体积 (m³)",
+  "pack.col.utilization": "容积 (%)",
+  "pack.col.weight": "载重 (kg)",
+  "pack.col.maxWeight": "核定 (kg)",
+  "pack.col.step": "序号",
+  "pack.col.rotation": "姿态",
+  "pack.col.pos": "位置 (x,y,z)",
+  "pack.selectBins": "选择箱型",
+  "pack.selectItems": "选择货物",
+  "pack.strategy": "装箱策略",
+  "pack.biggerFirst": "大件优先",
+  "pack.smallerFirst": "小件优先",
+  "pack.generalLoad": "一般装载",
+  "pack.topLoad": "顶开装载",
+  "pack.abort": "中断",
+  "pack.run": "执行装箱",
+  "pack.slowTip": "共 {n} 件货物，计算可能较慢，可随时中断",
+  "pack.emptyComputing": "计算中…",
+  "pack.emptyIdle": "勾选箱型与货物后执行装箱",
+  "pack.tabTitle": "{name} {n}号箱",
+  "pack.resultFallback": "装箱结果",
+  "pack.statUtilization": "体积利用率",
+  "pack.statWeight": "载重",
+  "pack.statWeightUtil": "重量利用率",
+  "pack.statPlaced": "已装件数",
+  "pack.statUnplaced": "全局未装件数",
+  "pack.unplacedTooltip": "所有箱型合计未能装入的货物件数（按 count 展开件数计），明细见下方「未装箱」标签",
+  "pack.statsCollapse": "分箱型统计（{n} 种箱型）",
+  "pack.statsUnused": "，{m} 种未装入任何货物",
+  "pack.progress": "装箱进度",
+  "pack.sliderTooltip": "{n} 件",
+  "pack.progressCount": "{a}/{b} 件",
+  "pack.unpacked": "未装箱：",
+  "pack.emptyResult": "所选箱型均未能装入任何货物，请在左侧调整箱型或货物",
+  "pack.listTitle": "已装清单（{n} 件）",
+
+  // —— 3D 视图 ——
+  "view.perspective": "透视",
+  "view.top": "俯视",
+  "view.front": "正视",
+  "view.right": "右视",
+  "view.screenshot": "截图",
+  "view.screenshotFilename": "装箱方案.png",
+  "view.ruler": "标尺",
+} as const;
+
+export type MessageKey = keyof typeof zh;
