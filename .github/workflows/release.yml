@@ -36,12 +36,15 @@ jobs:
 
       # CI 上没有本地 SmartPacker,按约定改用 crates.io 已发布的 smartpacker
       # (见 crates/best-load-core/Cargo.toml 注释:对外发版时改回 version = "0.2")
-      # 已本地模拟验证:sed -i '' 兼容 macOS(BSD sed)/GNU;删除 Cargo.lock 后
-      # cargo 从 registry 重新解析(提交的锁文件里 smartpacker 是开发机绝对路径的 path 源,
-      # CI 上 cargo update -p smartpacker 报 "did not match any packages")
+      # 不用 sed -i:其后缀参数在 macOS(BSD sed,必须给后缀)与 GNU(后缀必须连写,
+      # -i '' 会把 sed 表达式当文件)语义相反,统一改用重定向 + mv
+      # rm -f Cargo.lock:其中 smartpacker 是开发机绝对路径的 path 源,
+      # CI 上 cargo update -p smartpacker 报 "did not match any packages",
+      # 删除后由 cargo 按 manifest 从 registry 重新解析
       - name: Use published smartpacker
         run: |
-          sed -i '' 's#smartpacker = { path = "[^"]*"#smartpacker = { version = "0.2"#' crates/best-load-core/Cargo.toml
+          sed 's#smartpacker = { path = "[^"]*"#smartpacker = { version = "0.2"#' crates/best-load-core/Cargo.toml > crates/best-load-core/Cargo.toml.tmp
+          mv crates/best-load-core/Cargo.toml.tmp crates/best-load-core/Cargo.toml
           rm -f Cargo.lock
 
       - name: Build Tauri app (DMG)
@@ -86,7 +89,8 @@ jobs:
       - name: Use published smartpacker
         shell: bash
         run: |
-          sed -i '' 's#smartpacker = { path = "[^"]*"#smartpacker = { version = "0.2"#' crates/best-load-core/Cargo.toml
+          sed 's#smartpacker = { path = "[^"]*"#smartpacker = { version = "0.2"#' crates/best-load-core/Cargo.toml > crates/best-load-core/Cargo.toml.tmp
+          mv crates/best-load-core/Cargo.toml.tmp crates/best-load-core/Cargo.toml
           rm -f Cargo.lock
 
       - name: Build Tauri app (MSI / NSIS)
@@ -146,7 +150,8 @@ jobs:
 
       - name: Use published smartpacker
         run: |
-          sed -i '' 's#smartpacker = { path = "[^"]*"#smartpacker = { version = "0.2"#' crates/best-load-core/Cargo.toml
+          sed 's#smartpacker = { path = "[^"]*"#smartpacker = { version = "0.2"#' crates/best-load-core/Cargo.toml > crates/best-load-core/Cargo.toml.tmp
+          mv crates/best-load-core/Cargo.toml.tmp crates/best-load-core/Cargo.toml
           rm -f Cargo.lock
 
       - name: Build Tauri app (deb / rpm)
