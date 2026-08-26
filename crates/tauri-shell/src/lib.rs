@@ -7,12 +7,14 @@ use tauri::Manager;
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join("best-load.db");
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = best_load_server::serve(db_path, best_load_server::DEFAULT_PORT).await
+                if let Err(e) =
+                    best_load_server::serve(db_path, best_load_server::DEFAULT_PORT).await
                 {
                     eprintln!("[best-load] 本地 HTTP 服务退出: {e}");
                 }

@@ -40,9 +40,17 @@ export const en: Record<MessageKey, string> = {
   "settings.lang.zh": "中文",
   "settings.lang.en": "English",
 
+  // —— Version · Check for updates ——
+  "settings.version": "Version",
+  "version.check": "Check for updates",
+  "version.latest": "You're on the latest version",
+  "version.new.title": "New version available",
+  "version.new.content": "v{current} on this device, v{latest} available — go download?",
+  "version.gotoReleases": "Download",
+  "version.checkFailed": "Failed to check for updates. Check your network and retry.",
+
   // —— About ——
   "settings.about": "About",
-  "about.intro": "A multi-bin, multi-item 3D packing planner desktop app, powered by the SmartPacker algorithm.",
   "about.donate": "Donate",
   "about.donate.desc": "If best-load helped you, please supporting developer.",
   "about.repo": "Repository",

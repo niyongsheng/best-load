@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { DeploymentUnitOutlined, GithubOutlined, HeartOutlined } from "@ant-design/icons";
-import { Drawer, Segmented, Space, theme, Typography } from "antd";
+import { open } from "@tauri-apps/plugin-shell";
+import { Button, Drawer, message, Modal, Segmented, Space, theme, Typography } from "antd";
 import { useSettingsStore, type ThemeMode } from "../stores/useSettingsStore";
 import { useT } from "../i18n/useT";
 import type { Locale } from "../i18n";
@@ -10,7 +11,14 @@ interface SettingsDrawerProps {
   onClose: () => void;
 }
 
-/** 链接卡片（关于分区）：图标 + 标题 + 描述，点击新窗口打开外部链接。
+/** 在系统默认浏览器中打开外链。
+ * 桌面应用内走 tauri-plugin-shell 的 open 命令(需要 shell:allow-open 权限),
+ * 浏览器开发环境无 Tauri IPC,open 会拒绝,回退到 window.open。 */
+function openExternal(url: string) {
+  open(url).catch(() => window.open(url, "_blank"));
+}
+
+/** 链接卡片（关于分区）：图标 + 标题 + 描述，点击在系统浏览器打开外部链接。
  * 样式走 antd token，亮/暗主题自动适配。 */
 function AboutLinkCard({
   href,
@@ -25,10 +33,17 @@ function AboutLinkCard({
 }) {
   const { token } = theme.useToken();
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={title}
+      onClick={() => openExternal(href)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openExternal(href);
+        }
+      }}
       style={{
         display: "flex",
         alignItems: "flex-start",
@@ -37,7 +52,7 @@ function AboutLinkCard({
         border: `1px solid ${token.colorBorderSecondary}`,
         borderRadius: token.borderRadiusLG,
         background: token.colorBgContainer,
-        textDecoration: "none",
+        cursor: "pointer",
         transition: "background 0.2s",
       }}
     >
@@ -50,17 +65,61 @@ function AboutLinkCard({
           {desc}
         </Typography.Text>
       </span>
-    </a>
+    </div>
   );
 }
 
 /** 设置抽屉：主题(亮/暗) + 语言(中/英) + 关于，选择立即生效并持久化。 */
+/** 分段数字比较版本号（如 0.2.0 vs 0.10.1），返回 > 0 表示 a 更新。 */
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
 export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
   const t = useT();
   const theme = useSettingsStore((s) => s.theme);
   const setTheme = useSettingsStore((s) => s.setTheme);
   const locale = useSettingsStore((s) => s.locale);
   const setLocale = useSettingsStore((s) => s.setLocale);
+  const [checking, setChecking] = useState(false);
+
+  /** 检查 GitHub Release 最新版本：更新→提示下载；已是最新→成功；失败(网络/限流/仓库暂无 Release)→警告。 */
+  const checkUpdate = async () => {
+    setChecking(true);
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 8000);
+      const res = await fetch("https://api.github.com/repos/niyongsheng/best-load/releases/latest", {
+        signal: controller.signal,
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      window.clearTimeout(timer);
+      if (!res.ok) throw new Error(`GitHub API ${res.status}`);
+      const data: { tag_name?: string } = await res.json();
+      const latest = (data.tag_name ?? "").replace(/^v/i, "");
+      if (latest && compareVersions(latest, __APP_VERSION__) > 0) {
+        Modal.confirm({
+          title: t("version.new.title"),
+          content: t("version.new.content", { current: __APP_VERSION__, latest }),
+          okText: t("version.gotoReleases"),
+          cancelText: t("common.no"),
+          onOk: () => openExternal("https://github.com/niyongsheng/best-load/releases"),
+        });
+      } else {
+        message.success(t("version.latest"));
+      }
+    } catch {
+      message.warning(t("version.checkFailed"));
+    } finally {
+      setChecking(false);
+    }
+  };
 
   return (
     <Drawer title={t("settings.title")} open={open} onClose={onClose} width={360}>
@@ -93,10 +152,24 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
         </div>
 
         <div>
+          <Typography.Text strong>{t("settings.version")}</Typography.Text>
+          <div
+            style={{
+              marginTop: 8,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <Typography.Text type="secondary">v{__APP_VERSION__}</Typography.Text>
+            <Button size="small" loading={checking} onClick={checkUpdate}>
+              {t("version.check")}
+            </Button>
+          </div>
+        </div>
+
+        <div>
           <Typography.Text strong>{t("settings.about")}</Typography.Text>
-          <Typography.Paragraph type="secondary" style={{ marginTop: 4, marginBottom: 8 }}>
-            {t("about.intro")}
-          </Typography.Paragraph>
           <Space direction="vertical" size={8} style={{ width: "100%" }}>
             <AboutLinkCard
               href="https://ifdian.net/a/nico2026"

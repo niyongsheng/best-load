@@ -39,9 +39,17 @@ export const zh = {
   "settings.lang.zh": "中文",
   "settings.lang.en": "English",
 
+  // —— 版本 · 检查更新 ——
+  "settings.version": "版本",
+  "version.check": "检查更新",
+  "version.latest": "已是最新版本",
+  "version.new.title": "发现新版本",
+  "version.new.content": "当前 v{current}，最新 v{latest}，是否前往下载？",
+  "version.gotoReleases": "前往下载",
+  "version.checkFailed": "检查更新失败，请检查网络后重试",
+
   // —— 关于 ——
   "settings.about": "关于",
-  "about.intro": "多箱体、多货物 3D 装箱规划桌面应用，基于 SmartPacker 装箱算法。",
   "about.donate": "打赏支持",
   "about.donate.desc": "如果这个工具帮助到了你，欢迎支持开发者",
   "about.repo": "代码仓库",
