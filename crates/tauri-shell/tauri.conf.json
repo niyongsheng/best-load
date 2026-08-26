@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.bestload.desktop",
   "build": {
-    "beforeDevCommand": "pnpm --dir $(git rev-parse --show-toplevel)/react-ui dev",
+    "beforeDevCommand": "pnpm --dir ../../react-ui dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm --dir $(git rev-parse --show-toplevel)/react-ui build",
+    "beforeBuildCommand": "pnpm --dir ../../react-ui build",
     "frontendDist": "../../react-ui/dist"
   },
   "app": {
