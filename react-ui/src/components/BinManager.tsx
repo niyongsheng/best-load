@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   App,
   Button,
@@ -16,6 +16,8 @@ import { DatabaseOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from "@a
 import type { ColumnsType } from "antd/es/table";
 import type { Bin } from "../types/bindings";
 import { useAppStore } from "../stores/useAppStore";
+import { useT } from "../i18n/useT";
+import { describeApiError } from "../i18n";
 import { CONTAINER_PRESETS } from "../constants/containerPresets";
 import type { ContainerPreset } from "../constants/containerPresets";
 
@@ -34,6 +36,7 @@ const EMPTY: Omit<Bin, "id"> = {
 
 /** 箱型管理：箱型的增删改查（SQLite 持久化）。 */
 export function BinManager() {
+  const t = useT();
   const { message } = App.useApp();
   const bins = useAppStore((s) => s.bins);
   const saveBin = useAppStore((s) => s.saveBin);
@@ -62,9 +65,9 @@ export function BinManager() {
     try {
       await saveBin({ ...v, count: Math.trunc(v.count) });
       setOpen(false);
-      message.success(editing ? "已更新箱型" : "已新增箱型");
+      message.success(editing ? t("msg.binUpdated") : t("msg.binCreated"));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : String(e));
+      message.error(describeApiError(e, t));
     } finally {
       setSaving(false);
     }
@@ -75,44 +78,88 @@ export function BinManager() {
     setAddingCode(p.code);
     try {
       await saveBin({ id: "", ...p });
-      message.success(`已加入「${p.name}」，可编辑调整`);
+      message.success(t("msg.binPresetAdded", { name: p.name }));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : String(e));
+      message.error(describeApiError(e, t));
     } finally {
       setAddingCode(null);
     }
   };
 
-  const columns: ColumnsType<Bin> = [
-    { title: "名称", dataIndex: "name" },
-    { title: "编码", dataIndex: "code", width: 100 },
-    {
-      title: "尺寸 W×H×D (mm)",
-      width: 160,
-      render: (_, r) => `${r.width} × ${r.height} × ${r.depth}`,
-    },
-    { title: "载重 (kg)", dataIndex: "max_weight", width: 90 },
-    { title: "数量", dataIndex: "count", width: 60 },
-    {
-      title: "颜色",
-      dataIndex: "color",
-      width: 60,
-      render: (c: string) => (c ? <Tag color={c} style={{ width: 28 }} /> : "—"),
-    },
-    { title: "备注", dataIndex: "remark", ellipsis: true },
-    {
-      title: "操作",
-      width: 90,
-      render: (_, r) => (
-        <Space size={0}>
-          <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
-          <Popconfirm title="删除该箱型？" onConfirm={() => void deleteBin(r.id)}>
-            <Button danger size="small" type="text" icon={<DeleteOutlined />} />
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ];
+  const columns = useMemo<ColumnsType<Bin>>(
+    () => [
+      { title: t("common.name"), dataIndex: "name" },
+      { title: t("common.code"), dataIndex: "code", width: 100 },
+      {
+        title: t("bin.sizeWhd"),
+        width: 160,
+        render: (_, r) => `${r.width} × ${r.height} × ${r.depth}`,
+      },
+      { title: t("bin.maxWeightCol"), dataIndex: "max_weight", width: 90 },
+      { title: t("common.qty"), dataIndex: "count", width: 60 },
+      {
+        title: t("common.color"),
+        dataIndex: "color",
+        width: 60,
+        render: (c: string) => (c ? <Tag color={c} style={{ width: 28 }} /> : "—"),
+      },
+      { title: t("common.remark"), dataIndex: "remark", ellipsis: true },
+      {
+        title: t("common.actions"),
+        width: 90,
+        render: (_, r) => (
+          <Space size={0}>
+            <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
+            <Popconfirm title={t("bin.deleteConfirm")} onConfirm={() => void deleteBin(r.id)}>
+              <Button danger size="small" type="text" icon={<DeleteOutlined />} />
+            </Popconfirm>
+          </Space>
+        ),
+      },
+    ],
+    // render 闭包只引用稳定对象（form/setState/store action），无陈旧闭包风险
+    [t],
+  );
+
+  // 预置库弹窗列：render 引用 addPreset/addingCode,后者变化需重建以刷新 loading
+  const presetColumns = useMemo<ColumnsType<ContainerPreset>>(
+    () => [
+      { title: t("common.name"), dataIndex: "name", ellipsis: true },
+      { title: t("common.code"), dataIndex: "code", width: 70 },
+      {
+        title: t("bin.presetInner"),
+        width: 150,
+        render: (_, r) => `${r.width}×${r.height}×${r.depth}`,
+      },
+      {
+        title: t("bin.presetOuter"),
+        width: 150,
+        render: (_, r) => (r.outer ? `${r.outer[0]}×${r.outer[2]}×${r.outer[1]}` : "—"),
+      },
+      {
+        title: t("bin.presetVolume"),
+        width: 80,
+        render: (_, r) => r.volume ?? "—",
+      },
+      { title: t("bin.maxWeightCol"), dataIndex: "max_weight", width: 90 },
+      { title: t("common.desc"), dataIndex: "desc", ellipsis: true },
+      {
+        title: t("common.actions"),
+        width: 80,
+        render: (_, r) => (
+          <Button
+            size="small"
+            type="link"
+            loading={addingCode === r.code}
+            onClick={() => void addPreset(r)}
+          >
+            {t("bin.presetAdd")}
+          </Button>
+        ),
+      },
+    ],
+    [t, addingCode],
+  );
 
   return (
     <>
@@ -125,16 +172,16 @@ export function BinManager() {
         title={() => (
           <Space>
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              新增箱型
+              {t("bin.add")}
             </Button>
             <Button icon={<DatabaseOutlined />} onClick={() => setPresetOpen(true)}>
-              预置库
+              {t("bin.presets")}
             </Button>
           </Space>
         )}
       />
       <Modal
-        title={editing ? "编辑箱型" : "新增箱型"}
+        title={editing ? t("bin.editTitle") : t("bin.createTitle")}
         open={open}
         onOk={() => void onOk()}
         onCancel={() => setOpen(false)}
@@ -149,37 +196,37 @@ export function BinManager() {
           <Space.Compact block>
             <Form.Item
               name="name"
-              label="名称"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("common.name")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "50%" }}
             >
-              <Input placeholder="如：40HQ 高柜" />
+              <Input placeholder={t("bin.namePlaceholder")} />
             </Form.Item>
-            <Form.Item name="code" label="编码" style={{ width: "50%" }}>
-              <Input placeholder="如：40HQ" />
+            <Form.Item name="code" label={t("common.code")} style={{ width: "50%" }}>
+              <Input placeholder={t("bin.codePlaceholder")} />
             </Form.Item>
           </Space.Compact>
           <Space.Compact block>
             <Form.Item
               name="width"
-              label="宽 (mm)"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("common.width")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item
               name="height"
-              label="高 (mm)"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("common.height")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item
               name="depth"
-              label="深 (mm)"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("common.depth")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
@@ -188,43 +235,43 @@ export function BinManager() {
           <Space.Compact block>
             <Form.Item
               name="max_weight"
-              label="核定载重 (kg)"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("bin.maxWeight")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item
               name="count"
-              label="数量"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("common.qty")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber min={1} precision={0} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item
               name="color"
-              label="颜色"
+              label={t("common.color")}
               style={{ width: "33.4%" }}
               normalize={(v) => (typeof v === "string" ? v : (v?.toHexString?.() ?? ""))}
             >
               <ColorPicker showText />
             </Form.Item>
           </Space.Compact>
-          <Form.Item name="desc" label="描述">
+          <Form.Item name="desc" label={t("common.desc")}>
             <Input />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
+          <Form.Item name="remark" label={t("common.remark")}>
             <Input.TextArea rows={2} />
           </Form.Item>
         </Form>
       </Modal>
       <Modal
-        title="预置标准货柜库"
+        title={t("bin.presetTitle")}
         open={presetOpen}
         onCancel={() => setPresetOpen(false)}
         footer={null}
-        width={780}
+        width={1000}
         destroyOnHidden
       >
         <Table
@@ -232,31 +279,7 @@ export function BinManager() {
           rowKey="code"
           dataSource={CONTAINER_PRESETS}
           pagination={false}
-          columns={[
-            { title: "名称", dataIndex: "name" },
-            { title: "编码", dataIndex: "code", width: 70 },
-            {
-              title: "尺寸 W×H×D (mm)",
-              width: 150,
-              render: (_, r) => `${r.width}×${r.height}×${r.depth}`,
-            },
-            { title: "载重 (kg)", dataIndex: "max_weight", width: 90 },
-            { title: "描述", dataIndex: "desc", ellipsis: true },
-            {
-              title: "操作",
-              width: 80,
-              render: (_, r) => (
-                <Button
-                  size="small"
-                  type="link"
-                  loading={addingCode === r.code}
-                  onClick={() => void addPreset(r)}
-                >
-                  加入
-                </Button>
-              ),
-            },
-          ]}
+          columns={presetColumns}
         />
       </Modal>
     </>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   App,
   Button,
@@ -17,6 +17,8 @@ import { DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import type { Item } from "../types/bindings";
 import { useAppStore } from "../stores/useAppStore";
+import { useT } from "../i18n/useT";
+import { describeApiError } from "../i18n";
 
 const EMPTY: Omit<Item, "id"> = {
   name: "",
@@ -37,6 +39,7 @@ const EMPTY: Omit<Item, "id"> = {
 
 /** 货物管理：货物的增删改查（SQLite 持久化）。 */
 export function ItemManager() {
+  const t = useT();
   const { message } = App.useApp();
   const items = useAppStore((s) => s.items);
   const saveItem = useAppStore((s) => s.saveItem);
@@ -68,57 +71,61 @@ export function ItemManager() {
         loadbear: Math.trunc(v.loadbear),
       });
       setOpen(false);
-      message.success(editing ? "已更新货物" : "已新增货物");
+      message.success(editing ? t("msg.itemUpdated") : t("msg.itemCreated"));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : String(e));
+      message.error(describeApiError(e, t));
     } finally {
       setSaving(false);
     }
   };
 
-  const columns: ColumnsType<Item> = [
-    { title: "名称", dataIndex: "name" },
-    { title: "编码", dataIndex: "code", width: 100 },
-    {
-      title: "尺寸 W×H×D (mm)",
-      width: 150,
-      render: (_, r) => `${r.width} × ${r.height} × ${r.depth}`,
-    },
-    { title: "重量 (kg)", dataIndex: "weight", width: 90 },
-    { title: "件数", dataIndex: "count", width: 60 },
-    {
-      title: "可倒放",
-      dataIndex: "updown",
-      width: 70,
-      render: (v: boolean) => (v ? "是" : "否"),
-    },
-    { title: "优先级", dataIndex: "level", width: 70 },
-    { title: "承重", dataIndex: "loadbear", width: 70 },
-    {
-      title: "悬空比例",
-      dataIndex: "allowed_float_ratio",
-      width: 80,
-      render: (v: number) => `${(v * 100).toFixed(0)}%`,
-    },
-    {
-      title: "颜色",
-      dataIndex: "color",
-      width: 60,
-      render: (c: string) => (c ? <Tag color={c} style={{ width: 28 }} /> : "—"),
-    },
-    {
-      title: "操作",
-      width: 90,
-      render: (_, r) => (
-        <Space size={0}>
-          <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
-          <Popconfirm title="删除该货物？" onConfirm={() => void deleteItem(r.id)}>
-            <Button danger size="small" type="text" icon={<DeleteOutlined />} />
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ];
+  const columns = useMemo<ColumnsType<Item>>(
+    () => [
+      { title: t("common.name"), dataIndex: "name" },
+      { title: t("common.code"), dataIndex: "code", width: 100 },
+      {
+        title: t("item.colSize"),
+        width: 150,
+        render: (_, r) => `${r.width} × ${r.depth} × ${r.height}`,
+      },
+      { title: t("item.weight"), dataIndex: "weight", width: 90 },
+      { title: t("common.pieces"), dataIndex: "count", width: 60 },
+      {
+        title: t("item.updown"),
+        dataIndex: "updown",
+        width: 70,
+        render: (v: boolean) => (v ? t("common.yes") : t("common.no")),
+      },
+      { title: t("item.level"), dataIndex: "level", width: 70 },
+      { title: t("item.loadbear"), dataIndex: "loadbear", width: 70 },
+      {
+        title: t("item.floatRatio"),
+        dataIndex: "allowed_float_ratio",
+        width: 80,
+        render: (v: number) => `${(v * 100).toFixed(0)}%`,
+      },
+      {
+        title: t("common.color"),
+        dataIndex: "color",
+        width: 60,
+        render: (c: string) => (c ? <Tag color={c} style={{ width: 28 }} /> : "—"),
+      },
+      {
+        title: t("common.actions"),
+        width: 90,
+        render: (_, r) => (
+          <Space size={0}>
+            <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
+            <Popconfirm title={t("item.deleteConfirm")} onConfirm={() => void deleteItem(r.id)}>
+              <Button danger size="small" type="text" icon={<DeleteOutlined />} />
+            </Popconfirm>
+          </Space>
+        ),
+      },
+    ],
+    // render 闭包只引用稳定对象（form/setState/store action），无陈旧闭包风险
+    [t],
+  );
 
   return (
     <>
@@ -130,12 +137,12 @@ export function ItemManager() {
         pagination={false}
         title={() => (
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            新增货物
+            {t("item.add")}
           </Button>
         )}
       />
       <Modal
-        title={editing ? "编辑货物" : "新增货物"}
+        title={editing ? t("item.editTitle") : t("item.createTitle")}
         open={open}
         onOk={() => void onOk()}
         onCancel={() => setOpen(false)}
@@ -150,37 +157,37 @@ export function ItemManager() {
           <Space.Compact block>
             <Form.Item
               name="name"
-              label="名称"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("common.name")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "50%" }}
             >
-              <Input placeholder="如：纸箱A" />
+              <Input placeholder={t("item.namePlaceholder")} />
             </Form.Item>
-            <Form.Item name="code" label="编码" style={{ width: "50%" }}>
-              <Input placeholder="如：SKU-001" />
+            <Form.Item name="code" label={t("common.code")} style={{ width: "50%" }}>
+              <Input placeholder={t("item.codePlaceholder")} />
             </Form.Item>
           </Space.Compact>
           <Space.Compact block>
             <Form.Item
               name="width"
-              label="宽 (mm)"
-              rules={[{ required: true, message: "必填" }]}
-              style={{ width: "33.4%" }}
-            >
-              <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
-            </Form.Item>
-            <Form.Item
-              name="height"
-              label="高 (mm)"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("item.length")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item
               name="depth"
-              label="深 (mm)"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("common.width")}
+              rules={[{ required: true, message: t("common.required") }]}
+              style={{ width: "33.4%" }}
+            >
+              <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
+            </Form.Item>
+            <Form.Item
+              name="height"
+              label={t("common.height")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
@@ -189,23 +196,23 @@ export function ItemManager() {
           <Space.Compact block>
             <Form.Item
               name="weight"
-              label="重量 (kg)"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("item.weight")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber min={0} precision={2} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item
               name="count"
-              label="件数"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("common.pieces")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber min={1} precision={0} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item
               name="color"
-              label="颜色"
+              label={t("common.color")}
               style={{ width: "33.4%" }}
               normalize={(v) => (typeof v === "string" ? v : (v?.toHexString?.() ?? ""))}
             >
@@ -215,7 +222,7 @@ export function ItemManager() {
           <Space.Compact block>
             <Form.Item
               name="updown"
-              label="允许倒放（6 姿态旋转）"
+              label={t("item.updownLabel")}
               valuePropName="checked"
               style={{ width: "33.4%" }}
             >
@@ -223,16 +230,16 @@ export function ItemManager() {
             </Form.Item>
             <Form.Item
               name="level"
-              label="装箱优先级（小先装）"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("item.levelLabel")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber precision={0} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item
               name="loadbear"
-              label="承重能力"
-              rules={[{ required: true, message: "必填" }]}
+              label={t("item.loadbearLabel")}
+              rules={[{ required: true, message: t("common.required") }]}
               style={{ width: "33.4%" }}
             >
               <InputNumber precision={0} style={{ width: "100%" }} />
@@ -240,16 +247,16 @@ export function ItemManager() {
           </Space.Compact>
           <Form.Item
             name="allowed_float_ratio"
-            label="允许悬空比例"
-            extra="允许底面悬空的占比：0 = 必须完全支撑，1 = 不限悬空（缺省 0.25）"
+            label={t("item.floatRatioLabel")}
+            extra={t("item.floatRatioExtra")}
             style={{ maxWidth: 360 }}
           >
             <InputNumber min={0} max={1} step={0.01} precision={2} style={{ width: "100%" }} />
           </Form.Item>
-          <Form.Item name="desc" label="描述">
+          <Form.Item name="desc" label={t("common.desc")}>
             <Input />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
+          <Form.Item name="remark" label={t("common.remark")}>
             <Input.TextArea rows={2} />
           </Form.Item>
         </Form>
