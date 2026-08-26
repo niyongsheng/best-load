@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use best_load_core::{Bin, Item};
+use best_load_core::{Bin, Item, ItemShape};
 use rusqlite::{Connection, Row};
 
 const SCHEMA: &str = "
@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS item (
   updown   INTEGER NOT NULL,
   level    INTEGER NOT NULL,
   loadbear INTEGER NOT NULL,
+  shape    TEXT NOT NULL DEFAULT 'Cube',
   allowed_float_ratio REAL NOT NULL DEFAULT 0.25,
   color    TEXT NOT NULL DEFAULT '',
   count    INTEGER NOT NULL DEFAULT 1,
@@ -54,8 +55,9 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
     migrate(conn)
 }
 
-/// 轻量迁移：v1 的 item 表可能缺 `allowed_float_ratio` 列（0.2 新增），
-/// 存在旧库时用 ALTER 补齐，缺省 0.25（未指定悬空比例的旧数据取默认）。
+/// 轻量迁移：v1 的 item 表可能缺 `allowed_float_ratio`（0.2 新增）或 `shape`
+///（圆柱体支持新增）列，存在旧库时用 ALTER 补齐：悬空比例缺省 0.25、
+/// 形状缺省 'Cube'（旧数据一律按立方体处理）。
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('item')")?;
     let names: Vec<String> = stmt
@@ -64,6 +66,12 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if !names.iter().any(|n| n == "allowed_float_ratio") {
         conn.execute(
             "ALTER TABLE item ADD COLUMN allowed_float_ratio REAL NOT NULL DEFAULT 0.25",
+            [],
+        )?;
+    }
+    if !names.iter().any(|n| n == "shape") {
+        conn.execute(
+            "ALTER TABLE item ADD COLUMN shape TEXT NOT NULL DEFAULT 'Cube'",
             [],
         )?;
     }
@@ -99,6 +107,7 @@ fn item_from_row(row: &Row) -> rusqlite::Result<Item> {
         updown: row.get("updown")?,
         level: row.get("level")?,
         loadbear: row.get("loadbear")?,
+        shape: ItemShape::from_db(&row.get::<_, String>("shape")?),
         allowed_float_ratio: row.get("allowed_float_ratio")?,
         color: row.get("color")?,
         count: row.get("count")?,
@@ -165,8 +174,8 @@ pub fn list_items(conn: &Connection) -> rusqlite::Result<Vec<Item>> {
 
 pub fn insert_item(conn: &Connection, it: &Item) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO item (id, name, code, desc, width, height, depth, weight, updown, level, loadbear, allowed_float_ratio, color, count, remark)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        "INSERT INTO item (id, name, code, desc, width, height, depth, weight, updown, level, loadbear, shape, allowed_float_ratio, color, count, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         (
             &it.id,
             &it.name,
@@ -179,6 +188,7 @@ pub fn insert_item(conn: &Connection, it: &Item) -> rusqlite::Result<()> {
             it.updown,
             it.level,
             it.loadbear,
+            it.shape.to_string(),
             it.allowed_float_ratio,
             &it.color,
             it.count,
@@ -191,8 +201,8 @@ pub fn insert_item(conn: &Connection, it: &Item) -> rusqlite::Result<()> {
 pub fn update_item(conn: &Connection, id: &str, it: &Item) -> rusqlite::Result<usize> {
     conn.execute(
         "UPDATE item SET name=?2, code=?3, desc=?4, width=?5, height=?6, depth=?7,
-         weight=?8, updown=?9, level=?10, loadbear=?11, allowed_float_ratio=?12,
-         color=?13, count=?14, remark=?15 WHERE id=?1",
+         weight=?8, updown=?9, level=?10, loadbear=?11, shape=?12, allowed_float_ratio=?13,
+         color=?14, count=?15, remark=?16 WHERE id=?1",
         (
             id,
             &it.name,
@@ -205,6 +215,7 @@ pub fn update_item(conn: &Connection, id: &str, it: &Item) -> rusqlite::Result<u
             it.updown,
             it.level,
             it.loadbear,
+            it.shape.to_string(),
             it.allowed_float_ratio,
             &it.color,
             it.count,
@@ -252,7 +263,9 @@ mod tests {
 
         init(&conn).unwrap();
 
-        let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('item')").unwrap();
+        let mut stmt = conn
+            .prepare("SELECT name FROM pragma_table_info('item')")
+            .unwrap();
         let names: Vec<String> = stmt
             .query_map([], |r| r.get(0))
             .unwrap()
@@ -276,7 +289,9 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         init(&conn).unwrap();
         init(&conn).unwrap(); // 二次执行不再重复 ALTER/建表
-        let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('item')").unwrap();
+        let mut stmt = conn
+            .prepare("SELECT name FROM pragma_table_info('item')")
+            .unwrap();
         let names: Vec<String> = stmt
             .query_map([], |r| r.get(0))
             .unwrap()
@@ -286,5 +301,55 @@ mod tests {
             names.iter().filter(|n| *n == "allowed_float_ratio").count(),
             1
         );
+        assert_eq!(names.iter().filter(|n| *n == "shape").count(), 1);
+    }
+
+    /// 更旧的库(item 表无 shape 列,即圆柱体支持前的版本)init 后被 ALTER 补上,
+    /// 旧数据行取默认 'Cube'。
+    #[test]
+    fn migrate_adds_shape_to_old_item_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        // 旧 schema：item 表无 shape 列，含一行旧数据
+        conn.execute_batch(
+            "CREATE TABLE item (
+               id TEXT PRIMARY KEY,
+               name TEXT NOT NULL,
+               code TEXT NOT NULL,
+               desc TEXT NOT NULL DEFAULT '',
+               width REAL NOT NULL,
+               height REAL NOT NULL,
+               depth REAL NOT NULL,
+               weight REAL NOT NULL,
+               updown INTEGER NOT NULL,
+               level INTEGER NOT NULL,
+               loadbear INTEGER NOT NULL,
+               allowed_float_ratio REAL NOT NULL DEFAULT 0.25,
+               color TEXT NOT NULL DEFAULT '',
+               count INTEGER NOT NULL DEFAULT 1,
+               remark TEXT NOT NULL DEFAULT ''
+             );
+             INSERT INTO item (id, name, code, desc, width, height, depth, weight,
+                               updown, level, loadbear, allowed_float_ratio, color,
+                               count, remark)
+             VALUES ('legacy', '旧货', '', '', 10, 10, 10, 1, 1, 0, 5, 0.25, '#fff', 1, '');",
+        )
+        .unwrap();
+
+        init(&conn).unwrap();
+
+        let mut stmt = conn
+            .prepare("SELECT name FROM pragma_table_info('item')")
+            .unwrap();
+        let names: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(names.contains(&"shape".to_string()));
+
+        let shape: String = conn
+            .query_row("SELECT shape FROM item WHERE id='legacy'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(shape, "Cube", "旧数据缺省按立方体");
     }
 }

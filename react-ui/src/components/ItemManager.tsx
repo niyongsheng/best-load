@@ -8,6 +8,7 @@ import {
   InputNumber,
   Modal,
   Popconfirm,
+  Radio,
   Space,
   Switch,
   Table,
@@ -15,7 +16,7 @@ import {
 } from "antd";
 import { DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
-import type { Item } from "../types/bindings";
+import { ItemShape, type Item } from "../types/bindings";
 import { useAppStore } from "../stores/useAppStore";
 import { useT } from "../i18n/useT";
 import { describeApiError } from "../i18n";
@@ -31,11 +32,15 @@ const EMPTY: Omit<Item, "id"> = {
   updown: true,
   level: 0,
   loadbear: 0,
+  shape: ItemShape.Cube,
   allowed_float_ratio: 0.25,
   color: "",
   count: 1,
   remark: "",
 };
+
+/** 表单值 = 业务字段 + UI 专属字段 diameter(仅圆柱录入用,不进请求体)。 */
+type ItemFormValues = Item & { diameter?: number };
 
 /** 货物管理：货物的增删改查（SQLite 持久化）。 */
 export function ItemManager() {
@@ -44,28 +49,38 @@ export function ItemManager() {
   const items = useAppStore((s) => s.items);
   const saveItem = useAppStore((s) => s.saveItem);
   const deleteItem = useAppStore((s) => s.deleteItem);
-  const [form] = Form.useForm<Item>();
+  const [form] = Form.useForm<ItemFormValues>();
   const [editing, setEditing] = useState<Item | null>(null);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const shape = Form.useWatch("shape", form) ?? ItemShape.Cube;
 
   const openCreate = () => {
     setEditing(null);
-    form.setFieldsValue({ id: "", ...EMPTY });
+    form.setFieldsValue({ id: "", ...EMPTY, diameter: undefined });
     setOpen(true);
   };
   const openEdit = (it: Item) => {
     setEditing(it);
-    form.setFieldsValue(it);
+    // 旧数据 shape 由服务端迁移保证存在;直径取 width(圆柱时 width=depth=直径)
+    form.setFieldsValue({ ...it, shape: it.shape ?? ItemShape.Cube, diameter: it.width });
     setOpen(true);
   };
 
   const onOk = async () => {
     const v = await form.validateFields();
+    const { diameter, ...rest } = v;
+    const shape = rest.shape ?? ItemShape.Cube;
     setSaving(true);
     try {
       await saveItem({
-        ...v,
+        ...rest,
+        shape,
+        // 圆柱体算法强制不可倒放:落库前兜底置 false(表单已隐藏该开关)
+        updown: shape === ItemShape.Cylinder ? false : rest.updown,
+        // 圆柱体:width=depth=直径、height=轴高
+        width: shape === ItemShape.Cylinder ? (diameter ?? rest.width) : rest.width,
+        depth: shape === ItemShape.Cylinder ? (diameter ?? rest.depth) : rest.depth,
         count: Math.trunc(v.count),
         level: Math.trunc(v.level),
         loadbear: Math.trunc(v.loadbear),
@@ -84,12 +99,26 @@ export function ItemManager() {
       { title: t("common.name"), dataIndex: "name" },
       { title: t("common.code"), dataIndex: "code", width: 100 },
       {
+        title: t("item.shape"),
+        dataIndex: "shape",
+        width: 90,
+        render: (s: ItemShape) =>
+          s === ItemShape.Cylinder ? (
+            <Tag color="blue">{t("item.shapeCylinder")}</Tag>
+          ) : (
+            <Tag>{t("item.shapeCube")}</Tag>
+          ),
+      },
+      {
         title: t("item.colSize"),
         width: 150,
-        render: (_, r) => `${r.width} × ${r.depth} × ${r.height}`,
+        render: (_, r) =>
+          r.shape === ItemShape.Cylinder
+            ? `Φ${r.width} × ${r.height}`
+            : `${r.width} × ${r.depth} × ${r.height}`,
       },
       { title: t("item.weight"), dataIndex: "weight", width: 90 },
-      { title: t("common.pieces"), dataIndex: "count", width: 60 },
+      { title: t("common.pieces"), dataIndex: "count", width: 65 },
       {
         title: t("item.updown"),
         dataIndex: "updown",
@@ -154,6 +183,25 @@ export function ItemManager() {
           <Form.Item name="id" hidden>
             <Input />
           </Form.Item>
+          <Form.Item
+            name="shape"
+            label={t("item.shape")}
+            style={{ maxWidth: 360 }}
+            extra={shape === ItemShape.Cylinder ? t("item.cylinderHint") : undefined}
+          >
+            <Radio.Group
+              onChange={(e) => {
+                if (e.target.value === ItemShape.Cylinder) {
+                  // 切圆柱:当前宽作为直径预填,宽=深=直径;圆柱不可倒放(算法强制)
+                  const w = form.getFieldValue("width") ?? 100;
+                  form.setFieldsValue({ diameter: w, width: w, depth: w, updown: false });
+                }
+              }}
+            >
+              <Radio.Button value={ItemShape.Cube}>{t("item.shapeCube")}</Radio.Button>
+              <Radio.Button value={ItemShape.Cylinder}>{t("item.shapeCylinder")}</Radio.Button>
+            </Radio.Group>
+          </Form.Item>
           <Space.Compact block>
             <Form.Item
               name="name"
@@ -167,32 +215,53 @@ export function ItemManager() {
               <Input placeholder={t("item.codePlaceholder")} />
             </Form.Item>
           </Space.Compact>
-          <Space.Compact block>
-            <Form.Item
-              name="width"
-              label={t("item.length")}
-              rules={[{ required: true, message: t("common.required") }]}
-              style={{ width: "33.4%" }}
-            >
-              <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
-            </Form.Item>
-            <Form.Item
-              name="depth"
-              label={t("common.width")}
-              rules={[{ required: true, message: t("common.required") }]}
-              style={{ width: "33.4%" }}
-            >
-              <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
-            </Form.Item>
-            <Form.Item
-              name="height"
-              label={t("common.height")}
-              rules={[{ required: true, message: t("common.required") }]}
-              style={{ width: "33.4%" }}
-            >
-              <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
-            </Form.Item>
-          </Space.Compact>
+          {shape === ItemShape.Cylinder ? (
+            <Space.Compact block>
+              <Form.Item
+                name="diameter"
+                label={t("item.diameter")}
+                rules={[{ required: true, message: t("common.required") }]}
+                style={{ width: "50%" }}
+              >
+                <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
+              </Form.Item>
+              <Form.Item
+                name="height"
+                label={t("common.height")}
+                rules={[{ required: true, message: t("common.required") }]}
+                style={{ width: "50%" }}
+              >
+                <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
+              </Form.Item>
+            </Space.Compact>
+          ) : (
+            <Space.Compact block>
+              <Form.Item
+                name="width"
+                label={t("item.length")}
+                rules={[{ required: true, message: t("common.required") }]}
+                style={{ width: "33.4%" }}
+              >
+                <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
+              </Form.Item>
+              <Form.Item
+                name="depth"
+                label={t("common.width")}
+                rules={[{ required: true, message: t("common.required") }]}
+                style={{ width: "33.4%" }}
+              >
+                <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
+              </Form.Item>
+              <Form.Item
+                name="height"
+                label={t("common.height")}
+                rules={[{ required: true, message: t("common.required") }]}
+                style={{ width: "33.4%" }}
+              >
+                <InputNumber min={0.01} precision={2} style={{ width: "100%" }} />
+              </Form.Item>
+            </Space.Compact>
+          )}
           <Space.Compact block>
             <Form.Item
               name="weight"
@@ -220,19 +289,21 @@ export function ItemManager() {
             </Form.Item>
           </Space.Compact>
           <Space.Compact block>
-            <Form.Item
-              name="updown"
-              label={t("item.updownLabel")}
-              valuePropName="checked"
-              style={{ width: "33.4%" }}
-            >
-              <Switch />
-            </Form.Item>
+            {shape === ItemShape.Cube && (
+              <Form.Item
+                name="updown"
+                label={t("item.updownLabel")}
+                valuePropName="checked"
+                style={{ width: "33.4%" }}
+              >
+                <Switch />
+              </Form.Item>
+            )}
             <Form.Item
               name="level"
               label={t("item.levelLabel")}
               rules={[{ required: true, message: t("common.required") }]}
-              style={{ width: "33.4%" }}
+              style={{ width: shape === ItemShape.Cylinder ? "50%" : "33.4%" }}
             >
               <InputNumber precision={0} style={{ width: "100%" }} />
             </Form.Item>
@@ -240,7 +311,7 @@ export function ItemManager() {
               name="loadbear"
               label={t("item.loadbearLabel")}
               rules={[{ required: true, message: t("common.required") }]}
-              style={{ width: "33.4%" }}
+              style={{ width: shape === ItemShape.Cylinder ? "50%" : "33.4%" }}
             >
               <InputNumber precision={0} style={{ width: "100%" }} />
             </Form.Item>

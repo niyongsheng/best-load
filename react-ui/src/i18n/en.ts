@@ -97,6 +97,11 @@ export const en: Record<MessageKey, string> = {
   "item.loadbearLabel": "Load capacity",
   "item.floatRatioLabel": "Allowed float ratio",
   "item.floatRatioExtra": "Share of the bottom that may be unsupported: 0 = fully supported, 1 = unlimited (default 0.25)",
+  "item.shape": "Shape",
+  "item.shapeCube": "Cube",
+  "item.shapeCylinder": "Cylinder",
+  "item.diameter": "Diameter (mm)",
+  "item.cylinderHint": "Cylinders cannot be flipped (algorithm-limited to standing/laying)",
 
   // —— Packing page ——
   "pack.col.binSize": "Size W×H×D",
@@ -126,6 +131,7 @@ export const en: Record<MessageKey, string> = {
   "pack.tabTitle": "{name} box #{n}",
   "pack.resultFallback": "Packing result",
   "pack.statUtilization": "Volume utilization",
+  "pack.volumeNote": "Cylinders are counted at true volume πr²h; algorithm utilization uses the bounding-box convention, so they may differ",
   "pack.statWeight": "Weight",
   "pack.statWeightUtil": "Weight utilization",
   "pack.statPlaced": "Placed items",

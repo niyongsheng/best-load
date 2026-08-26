@@ -37,6 +37,34 @@ pub struct Bin {
     pub remark: String,
 }
 
+/// 货物形状：立方体或圆柱体。
+///
+/// 与 smartpacker 的 `ItemType` 对应但独立命名（避免与业务 `Item` 混淆）；
+/// serde 默认序列化为 `"Cube"` / `"Cylinder"`，typeshare 按原样生成 TS 字面量，
+/// 与数据库 TEXT 列取值一致，三端无需 rename。
+#[typeshare]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemShape {
+    Cube,
+    Cylinder,
+}
+
+impl ItemShape {
+    /// 数据库 TEXT 列 → 枚举：未知值（旧数据/手写 SQL）回退立方体。
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "Cylinder" => Self::Cylinder,
+            _ => Self::Cube,
+        }
+    }
+}
+
+impl std::fmt::Display for ItemShape {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
 /// 货物（业务层）：算法字段 + 名称/编码/数量等业务扩展。
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,12 +84,17 @@ pub struct Item {
     pub depth: f64,
     /// 重量（kg）
     pub weight: f64,
-    /// 是否允许倒放（true=6 姿态全旋转，false=仅平面内 2 姿态）
+    /// 是否允许倒放（true=6 姿态全旋转，false=仅平面内 2 姿态）。
+    ///
+    /// 圆柱体由算法强制为 false（仅立放/卧放 2 姿态），表单不展示该开关。
     pub updown: bool,
     /// 装箱优先级（越小越先装）
     pub level: i32,
     /// 承重能力（越大越优先）
     pub loadbear: i32,
+    /// 形状：立方体用 width/depth/height 三边；
+    /// 圆柱体 width=depth=直径、height=轴高（算法按外接 AABB 处理碰撞/支撑）。
+    pub shape: ItemShape,
     /// 允许底面悬空的比例（0..=1）：放置时要求底面支撑占比 ≥ 1 − 该值。
     ///
     /// 0 表示必须完全支撑，1 表示不限制悬空；UI 未指定时默认 0.25。
@@ -111,8 +144,11 @@ pub struct PlacedItem {
     pub width: f64,
     pub height: f64,
     pub depth: f64,
-    /// 旋转姿态编号（smartpacker RotationType 常量，0..5）
+    /// 旋转姿态编号（smartpacker RotationType 常量，0..5；
+    /// 圆柱体仅允许 0/1 = 立放/卧放）
     pub rotation_type: u8,
+    /// 货物形状（与 `item_id` 同款消歧命名：`shape` 的含义在 `Item` 上）
+    pub item_shape: ItemShape,
     /// 放置序号（每箱内按真实放置顺序 1 起；用于 3D 预览逐步显示装箱进度）
     pub step: u32,
 }

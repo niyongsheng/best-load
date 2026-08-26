@@ -96,6 +96,11 @@ export const zh = {
   "item.loadbearLabel": "承重能力",
   "item.floatRatioLabel": "允许悬空比例",
   "item.floatRatioExtra": "允许底面悬空的占比：0 = 必须完全支撑，1 = 不限悬空（缺省 0.25）",
+  "item.shape": "形状",
+  "item.shapeCube": "立方体",
+  "item.shapeCylinder": "圆柱体",
+  "item.diameter": "直径 (mm)",
+  "item.cylinderHint": "圆柱体不可倒放（算法限制，仅立放/卧放 2 姿态）",
 
   // —— 装箱规划页 ——
   "pack.col.binSize": "尺寸 W×H×D",
@@ -125,6 +130,7 @@ export const zh = {
   "pack.tabTitle": "{name} {n}号箱",
   "pack.resultFallback": "装箱结果",
   "pack.statUtilization": "体积利用率",
+  "pack.volumeNote": "圆柱按真实体积 πr²h 统计；算法利用率按外接方盒口径计算，两者存在差异",
   "pack.statWeight": "载重",
   "pack.statWeightUtil": "重量利用率",
   "pack.statPlaced": "已装件数",

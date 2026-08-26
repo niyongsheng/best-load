@@ -22,6 +22,8 @@ import type { Bin, Item, PlacedItem } from "../types/bindings";
 import { selectTotalCount, useAppStore } from "../stores/useAppStore";
 import { useT } from "../i18n/useT";
 import { describeApiError } from "../i18n";
+import { ItemShape } from "../types/bindings";
+import { formatPlacedSize, placedItemVolume } from "../utils/geometry";
 import { PackView } from "../three-view/PackView";
 
 /** 软提示阈值：选中货物展开件数超过该值时提示可能较慢。 */
@@ -96,9 +98,10 @@ export function PackingPage() {
       {
         title: t("pack.col.itemSize"),
         width: 150,
-        render: (_, r) => `${r.width}×${r.depth}×${r.height}`,
+        render: (_, r) =>
+          r.shape === ItemShape.Cylinder ? `Φ${r.width} × ${r.height}` : `${r.width}×${r.depth}×${r.height}`,
       },
-      { title: t("common.pieces"), dataIndex: "count", width: 55 },
+      { title: t("common.pieces"), dataIndex: "count", width: 65 },
     ],
     [t],
   );
@@ -114,7 +117,11 @@ export function PackingPage() {
         render: (_, r) => (r.placedVolume / 1e9).toFixed(3),
       },
       {
-        title: t("pack.col.utilization"),
+        title: (
+          <Tooltip title={t("pack.volumeNote")}>
+            <span>{t("pack.col.utilization")}</span>
+          </Tooltip>
+        ),
         width: 70,
         render: (_, r) =>
           (r.binVolume > 0 ? ((r.placedVolume / r.binVolume) * 100).toFixed(1) : "—"),
@@ -132,7 +139,7 @@ export function PackingPage() {
       {
         title: t("pack.col.itemSize"),
         width: 140,
-        render: (_, r) => `${r.width}×${r.depth}×${r.height}`,
+        render: (_, r) => formatPlacedSize(r),
       },
       {
         title: t("pack.col.rotation"),
@@ -222,7 +229,8 @@ export function PackingPage() {
         } as BinTypeStat);
       s.usedCount += 1;
       s.itemCount += r.placed_items.length;
-      s.placedVolume += r.placed_items.reduce((a, p) => a + p.width * p.height * p.depth, 0);
+      // 圆柱按真实体积 πr²h 统计（与外接方盒口径不同，见 pack.volumeNote）
+      s.placedVolume += r.placed_items.reduce((a, p) => a + placedItemVolume(p), 0);
       s.binVolume += r.width * r.height * r.depth;
       s.totalWeight += r.total_weight;
       s.maxWeight += r.max_weight;
@@ -377,12 +385,14 @@ export function PackingPage() {
                 }}
               >
                 <Space size="large" style={{ marginBottom: 8 }}>
-                  <Statistic
-                    title={t("pack.statUtilization")}
-                    value={current.utilization * 100}
-                    precision={1}
-                    suffix="%"
-                  />
+                  <Tooltip title={t("pack.volumeNote")}>
+                    <Statistic
+                      title={t("pack.statUtilization")}
+                      value={current.utilization * 100}
+                      precision={1}
+                      suffix="%"
+                    />
+                  </Tooltip>
                   <Statistic
                     title={t("pack.statWeight")}
                     value={current.total_weight}

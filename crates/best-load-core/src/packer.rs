@@ -8,7 +8,7 @@
 use smartpacker::{Bin as SPBin, Item as SPItem, ItemType, PackOptions, Packer};
 use std::fmt;
 
-use crate::model::{Bin, BinPackResult, Item, PackInput, PackOutput, PlacedItem};
+use crate::model::{Bin, BinPackResult, Item, ItemShape, PackInput, PackOutput, PlacedItem};
 
 /// 单箱型校验：尺寸/载重必须为正，数量至少 1。
 pub fn validate_bin(b: &Bin) -> Result<(), PackError> {
@@ -47,6 +47,9 @@ pub fn validate_item(it: &Item) -> Result<(), PackError> {
             it.name
         )));
     }
+    // 圆柱体（shape == Cylinder）width=depth=直径、height=轴高由录入侧保证；
+    // 此处不硬校验 w==d——算法按外接 AABB 处理碰撞/支撑，旧客户端或手工 SQL
+    // 传入不等值时退化为方盒语义仍可装箱，渲染侧对"无成对维度"也有回退。
     Ok(())
 }
 
@@ -105,11 +108,16 @@ pub fn pack(input: &PackInput) -> Result<PackOutput, PackError> {
 
     // 货物展开：count 件同型货物
     for it in &input.items {
+        // 业务形状 → smartpacker 形状（圆柱体在算法侧强制 updown=false、仅 2 姿态）
+        let type_of = match it.shape {
+            ItemShape::Cube => ItemType::Cube,
+            ItemShape::Cylinder => ItemType::Cylinder,
+        };
         for i in 0..it.count {
             packer.add_item(SPItem::new(
                 format!("{}#{}", it.id, i),
                 it.name.clone(),
-                ItemType::Cube,
+                type_of,
                 [it.width, it.height, it.depth],
                 it.weight,
                 it.level,
@@ -153,6 +161,11 @@ pub fn pack(input: &PackInput) -> Result<PackOutput, PackError> {
                         height,
                         depth,
                         rotation_type: i.rotation_type,
+                        // 形状随算法物品保留（item.rs 的 type_of），回填供前端渲染
+                        item_shape: match i.type_of {
+                            ItemType::Cylinder => ItemShape::Cylinder,
+                            ItemType::Cube => ItemShape::Cube,
+                        },
                         // 截断安全:每箱件数有 500 件软上限,远小于 u32 上限
                         step: i.step as u32,
                     }
@@ -193,6 +206,10 @@ pub fn pack(input: &PackInput) -> Result<PackOutput, PackError> {
 
     Ok(PackOutput {
         results,
-        unplaced_item_ids: packer.unfit_items.iter().map(|i| i.partno.clone()).collect(),
+        unplaced_item_ids: packer
+            .unfit_items
+            .iter()
+            .map(|i| i.partno.clone())
+            .collect(),
     })
 }

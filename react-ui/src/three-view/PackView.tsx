@@ -4,8 +4,9 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { Edges, Grid, OrbitControls, OrthographicCamera, useCursor } from "@react-three/drei";
 import { Button, Segmented } from "antd";
 import { CameraOutlined, ColumnHeightOutlined } from "@ant-design/icons";
-import type { BinPackResult, PlacedItem } from "../types/bindings";
+import { ItemShape, type BinPackResult, type PlacedItem } from "../types/bindings";
 import { useT } from "../i18n/useT";
+import { cylinderDims, cylinderQuaternion, RIM_POINTS } from "./cylinderShape";
 import { InstancedBoxes } from "./InstancedBoxes";
 import { Ruler } from "./Ruler";
 
@@ -77,10 +78,44 @@ function CameraRig({ config, center }: { config: ViewConfig; center: [number, nu
 }
 
 /** 选中/悬停轮廓：单独 mesh（微放大 + 描边），不干扰 instancedMesh 基础色。
- * 注：rotation_type 暂未参与 3D 渲染（历史行为），轮廓保持轴对齐即可；
- * 未来可视化旋转时需同步 InstancedBoxes 的矩阵四元数与轮廓。 */
+ * 圆柱体与 InstancedBoxes 共享同一套尺寸/四元数推导（cylinderShape.ts），
+ * 避免两处姿态漂移；立方体 rotation_type 已由 scale 隐含（见 InstancedBoxes 注释）。 */
 function SelectedOutline({ item, color, opacity }: { item?: PlacedItem; color: string; opacity: number }) {
+  // 圆柱 rim 的单位闭合环（LineLoop 自动闭合，y=0 平面，两环以 position 偏移到 ±0.5）
+  const rimGeometry = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const pts: number[] = [];
+    for (const [x, , z] of RIM_POINTS) pts.push(x, 0, z);
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    return g;
+  }, []);
+
   if (!item) return null;
+  if (item.item_shape === ItemShape.Cylinder) {
+    const { diameter, axis, fallback } = cylinderDims(item);
+    const quat = fallback ? new THREE.Quaternion() : cylinderQuaternion(item.rotation_type);
+    const scale: [number, number, number] = fallback
+      ? [item.width * 1.03, item.height * 1.03, item.depth * 1.03]
+      : [diameter * 1.03, axis * 1.03, diameter * 1.03];
+    return (
+      <group
+        position={[item.x + item.width / 2, item.y + item.height / 2, item.z + item.depth / 2]}
+        quaternion={quat}
+        scale={scale}
+      >
+        <mesh>
+          <cylinderGeometry args={[0.5, 0.5, 1, 32]} />
+          <meshBasicMaterial color={color} transparent opacity={opacity} depthWrite={false} />
+        </mesh>
+        <lineLoop geometry={rimGeometry} position={[0, 0.5, 0]}>
+          <lineBasicMaterial color={color} />
+        </lineLoop>
+        <lineLoop geometry={rimGeometry} position={[0, -0.5, 0]}>
+          <lineBasicMaterial color={color} />
+        </lineLoop>
+      </group>
+    );
+  }
   return (
     <mesh
       position={[item.x + item.width / 2, item.y + item.height / 2, item.z + item.depth / 2]}

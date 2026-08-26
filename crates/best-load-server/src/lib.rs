@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use best_load_core::{validate_bin, validate_item, Bin, Item, PackInput, PackOutput};
+use best_load_core::{Bin, Item, PackInput, PackOutput, validate_bin, validate_item};
 use serde::Serialize;
 use tower_http::cors::CorsLayer;
 
@@ -62,7 +62,13 @@ struct ErrorBody {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status, Json(ErrorBody { error: self.message })).into_response()
+        (
+            self.status,
+            Json(ErrorBody {
+                error: self.message,
+            }),
+        )
+            .into_response()
     }
 }
 
@@ -108,7 +114,10 @@ async fn update_bin(
     Ok(Json(Bin { id, ..b }))
 }
 
-async fn delete_bin(State(db): State<SharedDb>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+async fn delete_bin(
+    State(db): State<SharedDb>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
     let conn = db.lock().expect("db lock poisoned");
     if db::delete_bin(&conn, &id)? == 0 {
         return Err(ApiError::not_found(format!("箱型 {id} 不存在")));
@@ -178,6 +187,9 @@ pub async fn serve(db_path: PathBuf, port: u16) -> std::io::Result<()> {
     let conn = db::open(&db_path).map_err(std::io::Error::other)?;
     let app = router(Arc::new(Mutex::new(conn)));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    println!("best-load server listening on http://127.0.0.1:{port} (db: {})", db_path.display());
+    println!(
+        "best-load server listening on http://127.0.0.1:{port} (db: {})",
+        db_path.display()
+    );
     axum::serve(listener, app).await
 }

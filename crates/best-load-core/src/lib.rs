@@ -6,5 +6,7 @@
 pub mod model;
 pub mod packer;
 
-pub use model::{Bin, BinPackResult, Item, PackInput, PackOutput, PackStrategy, PlacedItem};
-pub use packer::{pack, validate_bin, validate_item, PackError};
+pub use model::{
+    Bin, BinPackResult, Item, ItemShape, PackInput, PackOutput, PackStrategy, PlacedItem,
+};
+pub use packer::{PackError, pack, validate_bin, validate_item};
