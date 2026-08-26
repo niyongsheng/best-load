@@ -2,6 +2,7 @@
   "name": "best-load",
   "private": true,
   "version": "0.1.0",
+  "packageManager": "pnpm@10.29.2",
   "scripts": {
     "dev:ui": "pnpm --dir react-ui dev",
     "build:ui": "pnpm --dir react-ui build",
