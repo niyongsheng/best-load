@@ -2,10 +2,16 @@ import { create } from "zustand";
 import { api } from "../api/client";
 import type { Bin, Item, PackOutput, PackStrategy } from "../types/bindings";
 
+/** 页面标识（App 与 PackingPage 共用：隐藏页的 3D Canvas 停止渲染） */
+export type PageKey = "packing" | "bins" | "items";
+
 interface AppState {
   bins: Bin[];
   items: Item[];
   loaded: boolean;
+
+  /** 当前页面（切换时 PackingPage 据此暂停/恢复 3D 渲染） */
+  currentPage: PageKey;
 
   /** 装箱规划页：勾选状态 */
   selectedBinIds: string[];
@@ -28,6 +34,7 @@ interface AppState {
   setSelectedBinIds: (ids: string[]) => void;
   setSelectedItemIds: (ids: string[]) => void;
   setStrategy: (s: PackStrategy) => void;
+  setCurrentPage: (page: PageKey) => void;
 
   runPack: () => Promise<void>;
   abortPack: () => void;
@@ -37,6 +44,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   bins: [],
   items: [],
   loaded: false,
+  currentPage: "packing",
 
   selectedBinIds: [],
   selectedItemIds: [],
@@ -84,6 +92,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSelectedBinIds: (ids) => set({ selectedBinIds: ids }),
   setSelectedItemIds: (ids) => set({ selectedItemIds: ids }),
   setStrategy: (s) => set({ strategy: s }),
+  setCurrentPage: (page) => set({ currentPage: page }),
 
   runPack: async () => {
     const { bins, items, selectedBinIds, selectedItemIds, strategy, packing } = get();

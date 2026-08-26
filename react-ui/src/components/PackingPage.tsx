@@ -22,8 +22,7 @@ import type { Bin, Item, PlacedItem } from "../types/bindings";
 import { selectTotalCount, useAppStore } from "../stores/useAppStore";
 import { useT } from "../i18n/useT";
 import { describeApiError } from "../i18n";
-import { ItemShape } from "../types/bindings";
-import { formatPlacedSize, placedItemVolume } from "../utils/geometry";
+import { formatBinSize, formatItemSize, formatPlacedSize, placedItemVolume } from "../utils/geometry";
 import { PackView } from "../three-view/PackView";
 
 /** 软提示阈值：选中货物展开件数超过该值时提示可能较慢。 */
@@ -71,6 +70,7 @@ export function PackingPage() {
   const runPack = useAppStore((s) => s.runPack);
   const abortPack = useAppStore((s) => s.abortPack);
   const totalCount = useAppStore(selectTotalCount);
+  const currentPage = useAppStore((s) => s.currentPage);
 
   const [activeBin, setActiveBin] = useState(0);
   // 每箱独立装箱进度（键 = 箱在 results 中的下标，缺省 = 显示全部）
@@ -85,7 +85,7 @@ export function PackingPage() {
       {
         title: t("pack.col.binSize"),
         width: 150,
-        render: (_, r) => `${r.width}×${r.height}×${r.depth}`,
+        render: (_, r) => formatBinSize(r),
       },
       { title: t("common.qty"), dataIndex: "count", width: 55 },
     ],
@@ -98,8 +98,7 @@ export function PackingPage() {
       {
         title: t("pack.col.itemSize"),
         width: 150,
-        render: (_, r) =>
-          r.shape === ItemShape.Cylinder ? `Φ${r.width} × ${r.height}` : `${r.width}×${r.depth}×${r.height}`,
+        render: (_, r) => formatItemSize(r),
       },
       { title: t("common.pieces"), dataIndex: "count", width: 65 },
     ],
@@ -169,11 +168,10 @@ export function PackingPage() {
     }
   };
 
-  /** 全局未装箱清单：`id#i` 按业务 id 聚合计数 → "名称 ×n"。 */
+  /** 全局未装箱清单：后端已剥离展开序号（业务 id 可重复，表示多件未装）→ 聚合计数。 */
   const unpackedGroups = useMemo(() => {
     const countById = new Map<string, number>();
-    for (const raw of output?.unplaced_item_ids ?? []) {
-      const id = raw.replace(/#\d+$/, "");
+    for (const id of output?.unplaced_item_ids ?? []) {
       countById.set(id, (countById.get(id) ?? 0) + 1);
     }
     return [...countById.entries()].map(([id, n]) => {
@@ -474,6 +472,8 @@ export function PackingPage() {
                     onSelectStep={(step) =>
                       setSelectedSteps((prev) => ({ ...prev, [effectiveBin]: step }))
                     }
+                    /* 页面隐藏时停止 3D 渲染（页面常驻挂载，display:none 不自动停帧） */
+                    frameloop={currentPage === "packing" ? "always" : "never"}
                   />
                 </div>
                 {unpackedGroups.length > 0 && (

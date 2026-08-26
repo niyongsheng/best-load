@@ -10,20 +10,14 @@ export class ApiError extends Error {
   readonly code: ApiErrorCode;
   readonly status?: number;
 
-  /** 默认 message 为中文回退;用户可见文案由 describeApiError 按语言生成 */
+  /** message 仅为程序内兜底描述;用户可见文案由 describeApiError 按语言生成（见 i18n） */
   constructor(code: ApiErrorCode, opts: { status?: number; serverMsg?: string } = {}) {
-    let msg: string;
-    switch (code) {
-      case "connection":
-        msg = "无法连接本地服务（127.0.0.1:3787），请确认应用已启动";
-        break;
-      case "http":
-        msg = `请求失败：${opts.status ?? ""}`;
-        break;
-      case "server":
-        msg = opts.serverMsg ?? "请求失败";
-        break;
-    }
+    const msg =
+      code === "server"
+        ? opts.serverMsg ?? "server error"
+        : code === "http"
+          ? `http ${opts.status ?? ""}`
+          : "connection failed";
     super(msg);
     this.name = "ApiError";
     this.code = code;
@@ -43,14 +37,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError("connection");
   }
   if (!res.ok) {
-    try {
-      const body = (await res.json()) as { error?: string };
-      // server 文案是后端原文,由 describeApiError 透传不翻译
-      if (body?.error) throw new ApiError("server", { serverMsg: body.error });
-    } catch (e) {
-      if (e instanceof ApiError) throw e;
-      /* body 非 JSON 时走默认消息 */
-    }
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    // server 文案是后端原文,由 describeApiError 透传不翻译;body 非 JSON 时走 http 分支
+    if (body?.error) throw new ApiError("server", { serverMsg: body.error });
     throw new ApiError("http", { status: res.status });
   }
   if (res.status === 204) return undefined as T;

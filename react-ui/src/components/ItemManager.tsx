@@ -20,6 +20,7 @@ import { ItemShape, type Item } from "../types/bindings";
 import { useAppStore } from "../stores/useAppStore";
 import { useT } from "../i18n/useT";
 import { describeApiError } from "../i18n";
+import { formatItemSize } from "../utils/geometry";
 
 const EMPTY: Omit<Item, "id"> = {
   name: "",
@@ -112,10 +113,7 @@ export function ItemManager() {
       {
         title: t("item.colSize"),
         width: 150,
-        render: (_, r) =>
-          r.shape === ItemShape.Cylinder
-            ? `Φ${r.width} × ${r.height}`
-            : `${r.width} × ${r.depth} × ${r.height}`,
+        render: (_, r) => formatItemSize(r),
       },
       { title: t("item.weight"), dataIndex: "weight", width: 90 },
       { title: t("common.pieces"), dataIndex: "count", width: 65 },

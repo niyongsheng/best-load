@@ -93,7 +93,8 @@ function SelectedOutline({ item, color, opacity }: { item?: PlacedItem; color: s
   if (!item) return null;
   if (item.item_shape === ItemShape.Cylinder) {
     const { diameter, axis, fallback } = cylinderDims(item);
-    const quat = fallback ? new THREE.Quaternion() : cylinderQuaternion(item.rotation_type);
+    // fallback 时保持单位四元数（省略 quaternion prop 即默认值）
+    const quat = fallback ? undefined : cylinderQuaternion(item.rotation_type);
     const scale: [number, number, number] = fallback
       ? [item.width * 1.03, item.height * 1.03, item.depth * 1.03]
       : [diameter * 1.03, axis * 1.03, diameter * 1.03];
@@ -137,13 +138,21 @@ export interface PackViewProps {
   selectedStep?: number;
   /** 3D 点击某件（清单联动，不移动滑块） */
   onSelectStep?: (step: number) => void;
+  /** 渲染循环：页面不可见时传 "never" 停止逐帧渲染（页面常驻挂载，display 隐藏不自动停） */
+  frameloop?: "always" | "never";
 }
 
 /**
  * R3F 三维视图：只接收 BinPackResult，与业务逻辑解耦。
  * 坐标系与 py3dbp 对齐（x 右 / y 上 / z 前），three.js 无需转置。
  */
-export function PackView({ result, previewItems, selectedStep, onSelectStep }: PackViewProps) {
+export function PackView({
+  result,
+  previewItems,
+  selectedStep,
+  onSelectStep,
+  frameloop = "always",
+}: PackViewProps) {
   const t = useT();
   const size = result ? Math.max(result.width, result.height, result.depth) : 100;
   const binColor = result && result.bin_color ? result.bin_color : "#3b82f6";
@@ -233,6 +242,7 @@ export function PackView({ result, previewItems, selectedStep, onSelectStep }: P
       {/* 3D 视口刻意不随应用主题切换:视口按 CAD 惯例保持暗色,
           灯光/网格/棱线配色均为暗底调校,浅色货物在暗底上对比更清晰 */}
       <Canvas
+        frameloop={frameloop}
         camera={{ position: [size * 2.2, size * 1.9, size * 2.2], fov: 50, near: 1, far: size * 20 }}
         gl={{ preserveDrawingBuffer: true }}
         onCreated={({ gl }) => {

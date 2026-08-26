@@ -18,6 +18,7 @@ import type { Bin } from "../types/bindings";
 import { useAppStore } from "../stores/useAppStore";
 import { useT } from "../i18n/useT";
 import { describeApiError } from "../i18n";
+import { formatBinSize } from "../utils/geometry";
 import { CONTAINER_PRESETS } from "../constants/containerPresets";
 import type { ContainerPreset } from "../constants/containerPresets";
 
@@ -93,7 +94,7 @@ export function BinManager() {
       {
         title: t("bin.sizeWhd"),
         width: 160,
-        render: (_, r) => `${r.width} × ${r.height} × ${r.depth}`,
+        render: (_, r) => formatBinSize(r),
       },
       { title: t("bin.maxWeightCol"), dataIndex: "max_weight", width: 90 },
       { title: t("common.qty"), dataIndex: "count", width: 60 },
@@ -129,7 +130,7 @@ export function BinManager() {
       {
         title: t("bin.presetInner"),
         width: 150,
-        render: (_, r) => `${r.width}×${r.height}×${r.depth}`,
+        render: (_, r) => formatBinSize(r),
       },
       {
         title: t("bin.presetOuter"),

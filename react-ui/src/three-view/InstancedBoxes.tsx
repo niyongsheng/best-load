@@ -90,7 +90,16 @@ export function InstancedBoxes({ items, onSelect, onHover }: InstancedBoxesProps
     [],
   );
 
+  // 上次已写入的 items 及其形状计数：滑块从前缀增长时只写新增件，避免每 tick 全量重写
+  const writtenRef = useRef<{
+    items: PlacedItem[];
+    boxCount: number;
+    cylCount: number;
+    edgeTotal: number;
+  } | null>(null);
+
   useLayoutEffect(() => {
+    // 本次棱线顶点总量（只算一次，扩容与 drawRange 共用）
     const edgeTotal = items.reduce((s, it) => s + edgeVertCount(it), 0);
     // 扩容：按形状计得的顶点总量分配缓冲区（只扩不缩，drawRange 裁剪尾部）
     let edgePos = edgeGeometry.getAttribute("position") as THREE.BufferAttribute;
@@ -103,6 +112,16 @@ export function InstancedBoxes({ items, onSelect, onHover }: InstancedBoxesProps
       // 旧 buffer 上（首次渲染边缘全丢的根因：geometry 上挂的是大小正确但未写入的全零新 buffer）
       edgePos = edgeGeometry.getAttribute("position") as THREE.BufferAttribute;
     }
+
+    // 前缀判定：上次 items 是本次的前缀（同一批 PlacedItem 引用）→ 只写新增件；
+    // 收缩时同样成立但无需写，仅收窄 count/drawRange
+    const prev = writtenRef.current;
+    const prefixLen =
+      prev &&
+      prev.items.length <= items.length &&
+      items.slice(0, prev.items.length).every((it, i) => it === prev.items[i])
+        ? prev.items.length
+        : 0;
 
     const m = new THREE.Matrix4();
     const mEdge = new THREE.Matrix4();
@@ -165,10 +184,12 @@ export function InstancedBoxes({ items, onSelect, onHover }: InstancedBoxesProps
 
     const boxMesh = boxMeshRef.current;
     const cylMesh = cylMeshRef.current;
-    let boxIdx = 0;
-    let cylIdx = 0;
-    let edgeOffset = 0;
-    for (const it of items) {
+    // 写入起点：前缀命中时从上次已写位置继续；否则从 0 全量
+    let boxIdx = prefixLen ? (prev?.boxCount ?? 0) : 0;
+    let cylIdx = prefixLen ? (prev?.cylCount ?? 0) : 0;
+    let edgeOffset = prefixLen ? (prev?.edgeTotal ?? 0) : 0;
+    for (let i = prefixLen; i < items.length; i++) {
+      const it = items[i]!;
       if (it.item_shape === ItemShape.Cylinder) {
         if (cylMesh) writeInstance(it, cylMesh, cylIdx++, edgeOffset);
       } else if (boxMesh) {
@@ -177,15 +198,22 @@ export function InstancedBoxes({ items, onSelect, onHover }: InstancedBoxesProps
       edgeOffset += edgeVertCount(it) * 3;
     }
 
+    // count/drawRange 按本次 items 绝对设置（收缩时旧数据被裁剪，无需重写）
     if (boxMesh) boxMesh.count = boxes.length;
     if (cylMesh) cylMesh.count = cylinders.length;
-    // 收缩时裁剪绘制范围，避免渲染陈旧尾部的“幽灵”棱线（进度滑块按 N 件逐步显示）
-    edgeGeometry.setDrawRange(0, items.reduce((s, it) => s + edgeVertCount(it), 0));
+    edgeGeometry.setDrawRange(0, edgeTotal);
     edgePos.needsUpdate = true;
     if (boxMesh) boxMesh.instanceMatrix.needsUpdate = true;
     if (cylMesh) cylMesh.instanceMatrix.needsUpdate = true;
     if (boxMesh?.instanceColor) boxMesh.instanceColor.needsUpdate = true;
     if (cylMesh?.instanceColor) cylMesh.instanceColor.needsUpdate = true;
+
+    writtenRef.current = {
+      items,
+      boxCount: boxes.length,
+      cylCount: cylinders.length,
+      edgeTotal,
+    };
   }, [items, boxes, cylinders, edgeGeometry]);
 
   return (

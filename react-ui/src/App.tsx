@@ -2,15 +2,13 @@ import { useEffect, useState, type ComponentType } from "react";
 import { App as AntdApp, Button, Layout, Radio, Spin, Typography } from "antd";
 import { SettingOutlined } from "@ant-design/icons";
 import logoUrl from "./assets/logo.svg";
-import { useAppStore } from "./stores/useAppStore";
+import { useAppStore, type PageKey } from "./stores/useAppStore";
 import { useT } from "./i18n/useT";
 import { describeApiError, type MessageKey } from "./i18n";
 import { PackingPage } from "./components/PackingPage";
 import { BinManager } from "./components/BinManager";
 import { ItemManager } from "./components/ItemManager";
 import { SettingsDrawer } from "./components/SettingsDrawer";
-
-type PageKey = "packing" | "bins" | "items";
 
 /** 页面注册表:label 存翻译 key,渲染时经 t() 取当前语言;组件按引用挂载(常驻,保留页内状态) */
 const PAGES: { key: PageKey; labelKey: MessageKey; Comp: ComponentType }[] = [
@@ -23,7 +21,8 @@ export default function App() {
   const t = useT();
   const refresh = useAppStore((s) => s.refresh);
   const loaded = useAppStore((s) => s.loaded);
-  const [page, setPage] = useState<PageKey>("packing");
+  const page = useAppStore((s) => s.currentPage);
+  const setPage = useAppStore((s) => s.setCurrentPage);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
