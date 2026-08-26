@@ -7,7 +7,7 @@
 ![Algorithm](https://img.shields.io/badge/smartpacker-green)
 ![Storage](https://img.shields.io/badge/SQLite-orange)
 
-> 多箱体、多货物 3D 装箱规划桌面应用，基于 [smartpacker](https://github.com/niyongsheng/SmartPacker) 算法。
+> 多箱体、多货物 3D 装箱规划桌面应用，基于 [smartpacker](https://github.com/niyongsheng/SmartPacker) 算法。  
 > Desktop app for 3D packing planning of multiple containers and cargo items.
 
 <img alt="BestLoad" src="https://github.com/user-attachments/assets/3e9608cc-7f05-4182-9c09-ae78a07d0b04" />
