@@ -105,13 +105,9 @@ fn count_expansion_and_unplaced() {
     let r = &out.results[0];
     assert_eq!(r.placed_items.len(), 1);
     assert_eq!(r.placed_items[0].item_id, "big");
-    // 全局未装箱含 2 件（展开编号 big#x）
+    // 全局未装箱含 2 件（与 placed 的 item_id 同契约：剥离展开序号，业务 id 重复计数）
     assert_eq!(out.unplaced_item_ids.len(), 2);
-    assert!(
-        out.unplaced_item_ids
-            .iter()
-            .all(|id| id.starts_with("big#"))
-    );
+    assert!(out.unplaced_item_ids.iter().all(|id| id == "big"));
 }
 
 /// 多箱分发：2 个 10³ 箱 + 2 件 10³ 货 → 每箱恰好 1 件（每件只装一次）。

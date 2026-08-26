@@ -55,27 +55,36 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
     migrate(conn)
 }
 
+/// 通用缺列迁移：确保列存在，缺列用 ALTER 补上。bin/item 共用同一机制，
+/// 新增列 = `MIGRATIONS` 加一行（列名 + 完整 DDL），不再逐列手写 if 块。
+fn ensure_columns(conn: &Connection, table: &str, cols: &[(&str, &str)]) -> rusqlite::Result<()> {
+    if cols.is_empty() {
+        return Ok(());
+    }
+    let mut stmt = conn.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?;
+    let names: Vec<String> = stmt
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for (col, ddl) in cols {
+        if !names.iter().any(|n| n == col) {
+            conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {ddl}"), [])?;
+        }
+    }
+    Ok(())
+}
+
 /// 轻量迁移：v1 的 item 表可能缺 `allowed_float_ratio`（0.2 新增）或 `shape`
 ///（圆柱体支持新增）列，存在旧库时用 ALTER 补齐：悬空比例缺省 0.25、
 /// 形状缺省 'Cube'（旧数据一律按立方体处理）。
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('item')")?;
-    let names: Vec<String> = stmt
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    if !names.iter().any(|n| n == "allowed_float_ratio") {
-        conn.execute(
-            "ALTER TABLE item ADD COLUMN allowed_float_ratio REAL NOT NULL DEFAULT 0.25",
-            [],
-        )?;
-    }
-    if !names.iter().any(|n| n == "shape") {
-        conn.execute(
-            "ALTER TABLE item ADD COLUMN shape TEXT NOT NULL DEFAULT 'Cube'",
-            [],
-        )?;
-    }
-    Ok(())
+    ensure_columns(
+        conn,
+        "item",
+        &[
+            ("allowed_float_ratio", "REAL NOT NULL DEFAULT 0.25"),
+            ("shape", "TEXT NOT NULL DEFAULT 'Cube'"),
+        ],
+    )
 }
 
 fn bin_from_row(row: &Row) -> rusqlite::Result<Bin> {

@@ -6,6 +6,7 @@
 //! - 每件货物的 `allowed_float_ratio`（允许悬空比例）原样传给 smartpacker。
 
 use smartpacker::{Bin as SPBin, Item as SPItem, ItemType, PackOptions, Packer};
+use std::collections::HashMap;
 use std::fmt;
 
 use crate::model::{Bin, BinPackResult, Item, ItemShape, PackInput, PackOutput, PlacedItem};
@@ -135,10 +136,22 @@ pub fn pack(input: &PackInput) -> Result<PackOutput, PackError> {
         ..PackOptions::default()
     });
 
+    // 业务箱型映射：展开后按编号打乱了下标，结果构造时直接查表取名称/颜色
+    let bin_meta: HashMap<&str, (&str, &str)> = input
+        .bins
+        .iter()
+        .map(|b| (b.id.as_str(), (b.name.as_str(), b.color.as_str())))
+        .collect();
+
     let results: Vec<BinPackResult> = packer
         .bins()
         .iter()
         .map(|bin| {
+            let bin_id = strip_expand_suffix(&bin.partno);
+            let (bin_name, bin_color) = match bin_meta.get(bin_id.as_str()) {
+                Some(&(n, c)) => (n.to_string(), c.to_string()),
+                None => (bin_id.clone(), String::new()),
+            };
             let placed_volume: f64 = bin
                 .items
                 .iter()
@@ -172,18 +185,19 @@ pub fn pack(input: &PackInput) -> Result<PackOutput, PackError> {
                 })
                 .collect();
             BinPackResult {
-                bin_id: strip_expand_suffix(&bin.partno),
-                bin_name: bin.partno.clone(),
-                bin_color: String::new(),
+                bin_id,
+                bin_name: bin_name.to_string(),
+                bin_color: bin_color.to_string(),
                 width: bin.width,
                 height: bin.height,
                 depth: bin.depth,
                 max_weight: bin.max_weight,
                 placed_items,
+                // 与 placed 的 item_id 同一契约：统一剥离展开序号（业务 id 可能重复，表示多件未装）
                 unplaced_item_ids: bin
                     .unfitted_items
                     .iter()
-                    .map(|i| i.partno.clone())
+                    .map(|i| strip_expand_suffix(&i.partno))
                     .collect(),
                 utilization: if bin.volume() > 0.0 {
                     placed_volume / bin.volume()
@@ -195,21 +209,12 @@ pub fn pack(input: &PackInput) -> Result<PackOutput, PackError> {
         })
         .collect();
 
-    // 回填箱型颜色/名称（由业务箱型映射而来，展开编号不携带业务信息）
-    let mut results = results;
-    for r in results.iter_mut() {
-        if let Some(b) = input.bins.iter().find(|b| b.id == r.bin_id) {
-            r.bin_name = b.name.clone();
-            r.bin_color = b.color.clone();
-        }
-    }
-
     Ok(PackOutput {
         results,
         unplaced_item_ids: packer
             .unfit_items
             .iter()
-            .map(|i| i.partno.clone())
+            .map(|i| strip_expand_suffix(&i.partno))
             .collect(),
     })
 }

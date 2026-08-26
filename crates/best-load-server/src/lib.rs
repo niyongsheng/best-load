@@ -23,6 +23,15 @@ pub const DEFAULT_PORT: u16 = 3787;
 
 type SharedDb = Arc<Mutex<rusqlite::Connection>>;
 
+/// 取连接锁并执行操作（消除各 handler 重复的 `lock().expect("db lock poisoned")` 样板）。
+fn with_conn<T>(
+    db: &SharedDb,
+    f: impl FnOnce(&rusqlite::Connection) -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
+    let conn = db.lock().expect("db lock poisoned");
+    f(&conn)
+}
+
 /// 统一错误响应：`{"error": "..."}`。
 #[derive(Debug)]
 struct ApiError {
@@ -84,8 +93,7 @@ async fn arithmetic(Json(input): Json<PackInput>) -> Result<Json<PackOutput>, Ap
 }
 
 async fn list_bins(State(db): State<SharedDb>) -> Result<Json<Vec<Bin>>, ApiError> {
-    let conn = db.lock().expect("db lock poisoned");
-    Ok(Json(db::list_bins(&conn)?))
+    with_conn(&db, |conn| Ok(Json(db::list_bins(conn)?)))
 }
 
 async fn create_bin(
@@ -96,9 +104,10 @@ async fn create_bin(
         b.id = uuid::Uuid::new_v4().to_string();
     }
     validate_bin(&b).map_err(|e| ApiError::bad_request(e.to_string()))?;
-    let conn = db.lock().expect("db lock poisoned");
-    db::insert_bin(&conn, &b)?;
-    Ok((StatusCode::CREATED, Json(b)))
+    with_conn(&db, |conn| {
+        db::insert_bin(conn, &b)?;
+        Ok((StatusCode::CREATED, Json(b)))
+    })
 }
 
 async fn update_bin(
@@ -107,27 +116,28 @@ async fn update_bin(
     Json(b): Json<Bin>,
 ) -> Result<Json<Bin>, ApiError> {
     validate_bin(&b).map_err(|e| ApiError::bad_request(e.to_string()))?;
-    let conn = db.lock().expect("db lock poisoned");
-    if db::update_bin(&conn, &id, &b)? == 0 {
-        return Err(ApiError::not_found(format!("箱型 {id} 不存在")));
-    }
-    Ok(Json(Bin { id, ..b }))
+    with_conn(&db, |conn| {
+        if db::update_bin(conn, &id, &b)? == 0 {
+            return Err(ApiError::not_found(format!("箱型 {id} 不存在")));
+        }
+        Ok(Json(Bin { id, ..b }))
+    })
 }
 
 async fn delete_bin(
     State(db): State<SharedDb>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let conn = db.lock().expect("db lock poisoned");
-    if db::delete_bin(&conn, &id)? == 0 {
-        return Err(ApiError::not_found(format!("箱型 {id} 不存在")));
-    }
-    Ok(StatusCode::NO_CONTENT)
+    with_conn(&db, |conn| {
+        if db::delete_bin(conn, &id)? == 0 {
+            return Err(ApiError::not_found(format!("箱型 {id} 不存在")));
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
 }
 
 async fn list_items(State(db): State<SharedDb>) -> Result<Json<Vec<Item>>, ApiError> {
-    let conn = db.lock().expect("db lock poisoned");
-    Ok(Json(db::list_items(&conn)?))
+    with_conn(&db, |conn| Ok(Json(db::list_items(conn)?)))
 }
 
 async fn create_item(
@@ -138,9 +148,10 @@ async fn create_item(
         it.id = uuid::Uuid::new_v4().to_string();
     }
     validate_item(&it).map_err(|e| ApiError::bad_request(e.to_string()))?;
-    let conn = db.lock().expect("db lock poisoned");
-    db::insert_item(&conn, &it)?;
-    Ok((StatusCode::CREATED, Json(it)))
+    with_conn(&db, |conn| {
+        db::insert_item(conn, &it)?;
+        Ok((StatusCode::CREATED, Json(it)))
+    })
 }
 
 async fn update_item(
@@ -149,22 +160,24 @@ async fn update_item(
     Json(it): Json<Item>,
 ) -> Result<Json<Item>, ApiError> {
     validate_item(&it).map_err(|e| ApiError::bad_request(e.to_string()))?;
-    let conn = db.lock().expect("db lock poisoned");
-    if db::update_item(&conn, &id, &it)? == 0 {
-        return Err(ApiError::not_found(format!("货物 {id} 不存在")));
-    }
-    Ok(Json(Item { id, ..it }))
+    with_conn(&db, |conn| {
+        if db::update_item(conn, &id, &it)? == 0 {
+            return Err(ApiError::not_found(format!("货物 {id} 不存在")));
+        }
+        Ok(Json(Item { id, ..it }))
+    })
 }
 
 async fn delete_item(
     State(db): State<SharedDb>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let conn = db.lock().expect("db lock poisoned");
-    if db::delete_item(&conn, &id)? == 0 {
-        return Err(ApiError::not_found(format!("货物 {id} 不存在")));
-    }
-    Ok(StatusCode::NO_CONTENT)
+    with_conn(&db, |conn| {
+        if db::delete_item(conn, &id)? == 0 {
+            return Err(ApiError::not_found(format!("货物 {id} 不存在")));
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
 }
 
 /// 构造路由（供 `serve` 与测试复用）。
