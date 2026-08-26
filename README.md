@@ -9,6 +9,8 @@
 
 多箱体、多货物 3D 装箱规划桌面应用，基于 [smartpacker](https://github.com/niyongsheng/SmartPacker) 算法。
 
+<img alt="BestLoad" src="https://github.com/user-attachments/assets/3e9608cc-7f05-4182-9c09-ae78a07d0b04" />
+
 ## 功能
 
 - **箱型 / 货物管理** —— 增删改查 + SQLite 本地持久化
@@ -39,3 +41,7 @@ sqlite3 "$HOME/Library/Application Support/com.bestload.desktop/best-load.db" \
 
 - **坐标系**：原点在容器左下角，x 右 / y 上 / z 前（与 py3dbp 一致，three.js 无需转置）
 - **类型同步**：Rust 结构体打 `#[typeshare]` 生成 `react-ui/src/types/bindings.ts`，两端字段保持 snake_case
+
+## License
+
+[GPLv3](./LICENSE)
