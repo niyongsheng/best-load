@@ -18,6 +18,17 @@
 - **One‑click Packing** — Select containers & cargo, pick strategy for packing calculation
 - **3D Preview** — Interactive rendering via react‑three‑fiber
 
+## Activation
+
+```bash
+cargo run -p best-load-server -- gen-key <机器指纹>
+```
+
+```
+指纹   = Crockford32( SHA-256(machine_uid) )[前 25 字符]
+激活码 = Crockford32( HMAC-SHA256(产品密钥, "best-load:lic:v1:" ∥ 指纹) )[前 25 字符]
+```
+
 ## Quick Start
 
 ```bash
