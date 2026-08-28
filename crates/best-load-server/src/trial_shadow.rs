@@ -12,7 +12,9 @@
 //! 诚实声明：这是软门禁的加固层——定位影子文件并删除仍可重置（防普通用户的
 //! 反复卸载重装，不防专业逆向）。所有读写失败一律静默，不影响应用启动。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_os = "windows"))]
+use std::path::PathBuf;
 
 use crate::crypto::{constant_time_eq, token};
 
@@ -120,9 +122,9 @@ fn read_registry(fp: &str) -> Option<u32> {
     valid_record(fp, &stored_fp, used, &sig).then_some(used)
 }
 
-/// 写 HKCU\Software\best-load\trial（带签名）。
+/// 写 HKCU\Software\best-load\trial（带签名）。winreg 0.55 无自有 Result 别名，返回 io::Result。
 #[cfg(target_os = "windows")]
-fn write_registry(fp: &str, used: u32) -> winreg::Result<()> {
+fn write_registry(fp: &str, used: u32) -> std::io::Result<()> {
     use winreg::RegKey;
     use winreg::enums::{HKEY_CURRENT_USER, KEY_WRITE};
 
