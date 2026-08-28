@@ -40,6 +40,14 @@ CREATE TABLE IF NOT EXISTS item (
   count    INTEGER NOT NULL DEFAULT 1,
   remark   TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS license (
+  id                  INTEGER PRIMARY KEY CHECK (id = 1),
+  machine_fingerprint TEXT NOT NULL,
+  activation_code     TEXT,
+  activated_at        INTEGER,
+  trial_used          INTEGER NOT NULL DEFAULT 0,
+  trial_sig           TEXT NOT NULL
+);
 ";
 
 /// 打开（必要时创建）数据库并初始化表结构 + 轻量迁移。
@@ -50,7 +58,7 @@ pub fn open(db_path: &Path) -> rusqlite::Result<Connection> {
 }
 
 /// 建表（IF NOT EXISTS）+ 缺列迁移。
-fn init(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
     migrate(conn)
 }

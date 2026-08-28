@@ -7,7 +7,7 @@
     "dev:ui": "pnpm --dir react-ui dev",
     "build:ui": "pnpm --dir react-ui build",
     "tauri": "cd crates/tauri-shell && tauri",
-    "types:gen": "typeshare crates/best-load-core/src --lang=typescript --output-file=react-ui/src/types/bindings.ts"
+    "types:gen": "typeshare crates/best-load-core/src crates/best-load-server/src --lang=typescript --output-file=react-ui/src/types/bindings.ts"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.4"

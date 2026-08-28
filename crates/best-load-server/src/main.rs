@@ -32,6 +32,18 @@ fn default_db_path() -> PathBuf {
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
+    // 供应商工具：`gen-key <机器指纹>` 离线生成激活码（隐藏子命令，仅 bin 目标存在，
+    // 不进桌面壳；客户把设置页指纹发来 → 生成码 → 回发客户）。
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("gen-key") {
+        let fp = args
+            .get(2)
+            .ok_or_else(|| std::io::Error::other("用法: best-load-server gen-key <机器指纹>"))?;
+        let code = best_load_server::license::generate_code(fp).map_err(std::io::Error::other)?;
+        println!("{code}");
+        return Ok(());
+    }
+
     let port = std::env::var("BEST_LOAD_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
