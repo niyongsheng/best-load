@@ -152,6 +152,9 @@ export const zh = {
   "pack.unpacked": "未装箱：",
   "pack.emptyResult": "所选箱型均未能装入任何货物，请在左侧调整箱型或货物",
   "pack.listTitle": "已装清单（{n} 件）",
+  "pack.exportExcel": "导出 Excel",
+  "pack.exportOk": "已导出 {n} 个箱型的装箱规划",
+  "pack.col.binNo": "箱号",
 
   // —— 3D 视图 ——
   "view.perspective": "透视",

@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   Collapse,
+  Drawer,
   Empty,
   Select,
   Slider,
@@ -16,13 +17,14 @@ import {
   Tooltip,
   Typography,
 } from "antd";
-import { CaretRightOutlined, StopOutlined } from "@ant-design/icons";
+import { CaretRightOutlined, DownloadOutlined, StopOutlined, UnorderedListOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import type { Bin, Item, PlacedItem } from "../types/bindings";
 import { selectTotalCount, useAppStore } from "../stores/useAppStore";
 import { useT } from "../i18n/useT";
 import { describeApiError } from "../i18n";
 import { formatBinSize, formatItemSize, formatPlacedSize, placedItemVolume } from "../utils/geometry";
+import { exportPlanExcel, ROTATION_LABELS } from "../utils/exportExcel";
 import { PackView } from "../three-view/PackView";
 
 /** 软提示阈值：选中货物展开件数超过该值时提示可能较慢。 */
@@ -33,9 +35,6 @@ const SOFT_CAP = 500;
  * 根容器高度必须是 `calc(100vh - 140px)`，整页才能恰好收进视口（顶部是 124，
  * 底部余 16）：略小则底部空一截，略大则页面高出视口、窗口右侧挂整页滚动条。 */
 const PAGE_FIXED_OVERHEAD = 140;
-
-/** smartpacker RotationType 0..5 对应姿态码（py3dbp 语义，WHD 原始姿态），不翻译 */
-const ROTATION_LABELS = ["WHD", "HWD", "HDW", "DHW", "DWH", "WDH"] as const;
 
 /** 分箱型聚合行（count > 1 展开后多个结果共享 bin_id，按业务箱型合并） */
 interface BinTypeStat {
@@ -77,6 +76,8 @@ export function PackingPage() {
   const [binSteps, setBinSteps] = useState<Record<number, number>>({});
   // 每箱独立选中件（键 = 箱在 results 中的下标，与滑块一致重置）
   const [selectedSteps, setSelectedSteps] = useState<Record<number, number>>({});
+  // 已装清单抽屉：默认隐藏（整体收起，3D 预览占满整宽），点浮动按钮展开
+  const [placedOpen, setPlacedOpen] = useState(false);
 
   // 列定义此前在模块顶层，含 t 后改为组件内 useMemo([t])：仅在语言切换时重建
   const binColumns = useMemo<ColumnsType<Bin>>(
@@ -254,6 +255,20 @@ export function PackingPage() {
     }
   };
 
+  /** 导出全部结果的装箱规划为 Excel（一个箱型一个 sheet），列头按当前语言 */
+  const onExportExcel = () => {
+    if (!output) return;
+    const n = exportPlanExcel(output.results, {
+      binNo: t("pack.col.binNo"),
+      step: t("pack.col.step"),
+      name: t("common.name"),
+      size: t("pack.col.itemSize"),
+      rotation: t("pack.col.rotation"),
+      pos: t("pack.col.pos"),
+    });
+    message.success(t("pack.exportOk", { n }));
+  };
+
   return (
     <div style={{ display: "flex", gap: 16, alignItems: "stretch", height: `calc(100vh - ${PAGE_FIXED_OVERHEAD}px)` }}>
       {/* 左：选择与策略。窗口 minHeight=760 时根容器 602px 高，
@@ -355,21 +370,33 @@ export function PackingPage() {
                整片内容横向滚动，避免统计数字折行 */
             styles={{ body: { flex: 1, display: "flex", flexDirection: "column", minHeight: 0, overflowX: "auto", overflowY: "hidden" } }}
             title={
-              visibleResults.length > 1 ? (
-                <Tabs
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {visibleResults.length > 1 ? (
+                  <Tabs
+                    size="small"
+                    style={{ flex: 1 }}
+                    activeKey={String(effectiveBin)}
+                    onChange={(k) => setActiveBin(Number(k))}
+                    items={visibleResults.map(({ r, index }) => ({
+                      key: String(index),
+                      label: t("pack.tabTitle", { name: r.bin_name, n: index + 1 }),
+                    }))}
+                  />
+                ) : (
+                  <span style={{ flex: 1 }}>
+                    {visibleResults[0]?.r.bin_name ?? output.results[0]?.bin_name ?? t("pack.resultFallback")}
+                  </span>
+                )}
+                {/* 导出全部结果：一个箱型一个 sheet（与当前预览箱无关） */}
+                <Button
                   size="small"
-                  activeKey={String(effectiveBin)}
-                  onChange={(k) => setActiveBin(Number(k))}
-                  items={visibleResults.map(({ r, index }) => ({
-                    key: String(index),
-                    label: t("pack.tabTitle", { name: r.bin_name, n: index + 1 }),
-                  }))}
-                />
-              ) : (
-                <span>
-                  {visibleResults[0]?.r.bin_name ?? output.results[0]?.bin_name ?? t("pack.resultFallback")}
-                </span>
-              )
+                  icon={<DownloadOutlined />}
+                  disabled={visibleResults.length === 0}
+                  onClick={onExportExcel}
+                >
+                  {t("pack.exportExcel")}
+                </Button>
+              </div>
             }
           >
             {visibleResults.length > 0 && current ? (
@@ -463,7 +490,16 @@ export function PackingPage() {
                     </Typography.Text>
                   </div>
                 )}
-                <div style={{ flex: 1, minHeight: 150 }}>
+                <div style={{ flex: 1, minHeight: 150, position: "relative" }}>
+                  {/* 已装清单默认隐藏：右上角浮动按钮打开抽屉，不占预览空间 */}
+                  <Tooltip title={t("pack.listTitle", { n: totalPlaced })}>
+                    <Button
+                      size="small"
+                      icon={<UnorderedListOutlined />}
+                      onClick={() => setPlacedOpen(true)}
+                      style={{ position: "absolute", top: 8, right: 8, zIndex: 10 }}
+                    />
+                  </Tooltip>
                   {/* 全量 result 供高亮查找；previewItems 为滑块切片（满量时身份稳定） */}
                   <PackView
                     result={current}
@@ -497,11 +533,13 @@ export function PackingPage() {
             )}
           </Card>
         {current && visibleResults.length > 0 && (
-          <Card
-            size="small"
+          /* 抽屉式已装清单：默认整体隐藏，点预览区浮动按钮展开；关闭即收起 */
+          <Drawer
             title={t("pack.listTitle", { n: totalPlaced })}
-            style={{ width: 340, flexShrink: 0, minHeight: 0, display: "flex", flexDirection: "column" }}
-            styles={{ body: { flex: 1, minHeight: 0, padding: 8 } }}
+            placement="right"
+            width={400}
+            open={placedOpen}
+            onClose={() => setPlacedOpen(false)}
           >
             <Table<PlacedItem>
               size="small"
@@ -509,7 +547,7 @@ export function PackingPage() {
               dataSource={sortedPlaced}
               columns={placedColumns}
               pagination={false}
-              scroll={{ x: 400, y: "calc(100vh - 280px)" }}
+              scroll={{ x: 400 }}
               rowSelection={{
                 type: "radio",
                 hideSelectAll: true,
@@ -524,7 +562,7 @@ export function PackingPage() {
                 style: { cursor: "pointer" },
               })}
             />
-          </Card>
+          </Drawer>
         )}
           </>
         )}
