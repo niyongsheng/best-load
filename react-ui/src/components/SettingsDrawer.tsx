@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { DeploymentUnitOutlined, GithubOutlined, HeartOutlined } from "@ant-design/icons";
+/* 关于分区已隐藏：三个图标 import 一并注释保留（AboutLinkCard 与其注释均未删除）*/
+// import { DeploymentUnitOutlined, GithubOutlined, HeartOutlined } from "@ant-design/icons";
 import { open } from "@tauri-apps/plugin-shell";
 import { Button, Drawer, message, Modal, Segmented, Space, theme, Typography } from "antd";
 import { useSettingsStore, type ThemeMode } from "../stores/useSettingsStore";
@@ -168,7 +169,9 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
           </div>
         </div>
 
-        <div>
+        {/* ===== 关于分区已隐藏（需求：设置页不展示）；以下代码与注释原样保留，
+             恢复时取消注释本块并启用上方图标 import ===== */}
+        {/* <div>
           <Typography.Text strong>{t("settings.about")}</Typography.Text>
           <Space direction="vertical" size={8} style={{ width: "100%" }}>
             <AboutLinkCard
@@ -190,7 +193,7 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
               desc={t("about.smartpacker.desc")}
             />
           </Space>
-        </div>
+        </div> */}
       </Space>
     </Drawer>
   );
