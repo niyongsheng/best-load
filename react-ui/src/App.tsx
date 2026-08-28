@@ -1,8 +1,9 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, type ComponentType } from "react";
 import { App as AntdApp, Button, Layout, Radio, Spin, Typography } from "antd";
 import { SettingOutlined } from "@ant-design/icons";
 import logoUrl from "./assets/logo.svg";
 import { useAppStore, type PageKey } from "./stores/useAppStore";
+import { useLicenseStore } from "./stores/useLicenseStore";
 import { useT } from "./i18n/useT";
 import { describeApiError, type MessageKey } from "./i18n";
 import { PackingPage } from "./components/PackingPage";
@@ -23,10 +24,14 @@ export default function App() {
   const loaded = useAppStore((s) => s.loaded);
   const page = useAppStore((s) => s.currentPage);
   const setPage = useAppStore((s) => s.setCurrentPage);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsOpen = useAppStore((s) => s.settingsOpen);
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const refreshLicense = useLicenseStore((s) => s.refresh);
 
   useEffect(() => {
     refresh().catch((e) => console.error(t("error.loadFailed"), e));
+    // 激活状态：启动拉取一次，失败不阻塞应用（status 保持 null，server 403 兜底）
+    refreshLicense().catch((e) => console.error("license status fetch failed", e));
     // 仅初始加载一次;不随 t 变化重试(语言切换时保留旧数据即可)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refresh]);

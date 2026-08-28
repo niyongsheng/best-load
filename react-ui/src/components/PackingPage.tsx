@@ -21,6 +21,11 @@ import { CaretRightOutlined, DownloadOutlined, StopOutlined, UnorderedListOutlin
 import type { ColumnsType } from "antd/es/table";
 import type { Bin, Item, PlacedItem } from "../types/bindings";
 import { selectTotalCount, useAppStore } from "../stores/useAppStore";
+import {
+  selectTrialBlocked,
+  selectTrialRemaining,
+  useLicenseStore,
+} from "../stores/useLicenseStore";
 import { useT } from "../i18n/useT";
 import { describeApiError } from "../i18n";
 import { formatBinSize, formatItemSize, formatPlacedSize, placedItemVolume } from "../utils/geometry";
@@ -70,6 +75,13 @@ export function PackingPage() {
   const abortPack = useAppStore((s) => s.abortPack);
   const totalCount = useAppStore(selectTotalCount);
   const currentPage = useAppStore((s) => s.currentPage);
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+
+  /** 激活/试用：未激活且试用耗尽 → 按钮禁用 + 引导去设置页（server 403 兜底） */
+  const licenseStatus = useLicenseStore((s) => s.status);
+  const trialBlocked = useLicenseStore(selectTrialBlocked);
+  const trialRemaining = useLicenseStore(selectTrialRemaining);
+  const refreshLicense = useLicenseStore((s) => s.refresh);
 
   const [activeBin, setActiveBin] = useState(0);
   // 每箱独立装箱进度（键 = 箱在 results 中的下标，缺省 = 显示全部）
@@ -155,7 +167,8 @@ export function PackingPage() {
     [t],
   );
 
-  const canRun = selectedBinIds.length > 0 && selectedItemIds.length > 0 && !packing;
+  const canRun =
+    selectedBinIds.length > 0 && selectedItemIds.length > 0 && !packing && !trialBlocked;
 
   const onRun = async () => {
     try {
@@ -164,6 +177,8 @@ export function PackingPage() {
       setBinSteps({});
       setSelectedSteps({});
       setActiveBin(0);
+      // 成功装箱可能消耗一次试用：在状态变更点刷新（失败静默，不阻塞展示）
+      refreshLicense().catch(() => undefined);
     } catch (e) {
       message.error(describeApiError(e, t));
     }
@@ -344,6 +359,21 @@ export function PackingPage() {
               type="warning"
               showIcon
               message={t("pack.slowTip", { n: totalCount })}
+            />
+          )}
+          {licenseStatus && !licenseStatus.activated && (
+            <Alert
+              style={{ marginTop: 8 }}
+              type={trialBlocked ? "warning" : "info"}
+              showIcon
+              message={trialBlocked ? t("license.trialExhausted") : t("license.trial", { n: trialRemaining })}
+              action={
+                trialBlocked ? (
+                  <Button size="small" type="primary" onClick={() => setSettingsOpen(true)}>
+                    {t("license.goActivate")}
+                  </Button>
+                ) : undefined
+              }
             />
           )}
         </Card>

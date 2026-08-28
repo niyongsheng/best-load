@@ -48,6 +48,19 @@ export const zh = {
   "version.gotoReleases": "前往下载",
   "version.checkFailed": "检查更新失败，请检查网络后重试",
 
+  // —— 激活 ——
+  "settings.license": "激活",
+  "license.activated": "已激活，感谢支持！",
+  "license.trial": "试用模式：剩余 {n} 次免费装箱",
+  "license.trialExhausted": "试用次数已用完，激活后即可继续使用",
+  "license.fingerprint": "机器指纹",
+  "license.fingerprintTip": "将上方指纹发送给供应商，获取专属激活码",
+  "license.code": "激活码",
+  "license.code.placeholder": "粘贴激活码",
+  "license.activate": "激活",
+  "license.goActivate": "前往激活",
+  "license.statusError": "获取激活状态失败",
+
   // —— 关于 ——
   "settings.about": "关于",
   "about.donate": "打赏支持",

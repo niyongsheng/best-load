@@ -1,5 +1,12 @@
 /** 本地 HTTP 服务 client：Tauri webview 与浏览器均走同一接口（127.0.0.1:3787）。 */
-import type { Bin, Item, PackInput, PackOutput } from "../types/bindings";
+import type {
+  ActivationRequest,
+  Bin,
+  Item,
+  LicenseStatus,
+  PackInput,
+  PackOutput,
+} from "../types/bindings";
 
 const BASE = "http://127.0.0.1:3787";
 
@@ -66,4 +73,10 @@ export const api = {
   /** 装箱计算；signal 用于「中断」按钮。 */
   arithmetic: (input: PackInput, signal?: AbortSignal) =>
     post<PackOutput>("/packer/arithmetic", input, signal),
+
+  /** 激活状态（activated 由 server 按机器指纹动态重算）。 */
+  licenseStatus: () => request<LicenseStatus>("/license/status"),
+  /** 提交激活码激活，成功返回最新状态。 */
+  activateLicense: (code: string) =>
+    post<LicenseStatus>("/license/activate", { activation_code: code } satisfies ActivationRequest),
 };

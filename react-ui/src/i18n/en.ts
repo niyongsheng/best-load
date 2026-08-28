@@ -49,6 +49,19 @@ export const en: Record<MessageKey, string> = {
   "version.gotoReleases": "Download",
   "version.checkFailed": "Failed to check for updates. Check your network and retry.",
 
+  // —— License / activation ——
+  "settings.license": "License",
+  "license.activated": "Activated. Thank you for your support!",
+  "license.trial": "Trial mode: {n} free pack(s) left",
+  "license.trialExhausted": "Trial limit reached. Activate to continue",
+  "license.fingerprint": "Machine fingerprint",
+  "license.fingerprintTip": "Send the fingerprint above to your vendor to get an activation code",
+  "license.code": "Activation code",
+  "license.code.placeholder": "Paste activation code",
+  "license.activate": "Activate",
+  "license.goActivate": "Go activate",
+  "license.statusError": "Failed to load license status",
+
   // —— About ——
   "settings.about": "About",
   "about.donate": "Donate",

@@ -1,11 +1,23 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 /* 关于分区已隐藏：三个图标 import 一并注释保留（AboutLinkCard 与其注释均未删除）*/
 // import { DeploymentUnitOutlined, GithubOutlined, HeartOutlined } from "@ant-design/icons";
 import { open } from "@tauri-apps/plugin-shell";
-import { Button, Drawer, message, Modal, Segmented, Space, theme, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Drawer,
+  Input,
+  message,
+  Modal,
+  Segmented,
+  Space,
+  theme,
+  Typography,
+} from "antd";
 import { useSettingsStore, type ThemeMode } from "../stores/useSettingsStore";
+import { selectTrialRemaining, useLicenseStore } from "../stores/useLicenseStore";
 import { useT } from "../i18n/useT";
-import type { Locale } from "../i18n";
+import { describeApiError, type Locale } from "../i18n";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -70,7 +82,13 @@ function AboutLinkCard({
   );
 }
 
-/** 设置抽屉：主题(亮/暗) + 语言(中/英) + 关于，选择立即生效并持久化。 */
+/** 设置抽屉：主题(亮/暗) + 语言(中/英) + 版本 + 激活，选择立即生效并持久化。 */
+
+/** 展示格式：XXXXX-XXXXX-XXXXX-XXXXX-XXXXX（复制时仍用无分隔规范串）。 */
+function formatFingerprint(fp: string): string {
+  return fp.match(/.{1,5}/g)?.join("-") ?? fp;
+}
+
 /** 分段数字比较版本号（如 0.2.0 vs 0.10.1），返回 > 0 表示 a 更新。 */
 function compareVersions(a: string, b: string): number {
   const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
@@ -89,6 +107,38 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
   const locale = useSettingsStore((s) => s.locale);
   const setLocale = useSettingsStore((s) => s.setLocale);
   const [checking, setChecking] = useState(false);
+
+  /** 激活：状态以 server 为准（SQLite 权威，非 localStorage），开抽屉时刷新一次。 */
+  const status = useLicenseStore((s) => s.status);
+  const refreshLicense = useLicenseStore((s) => s.refresh);
+  const activateLicense = useLicenseStore((s) => s.activate);
+  const remaining = useLicenseStore(selectTrialRemaining);
+  const [code, setCode] = useState("");
+  const [activating, setActivating] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      refreshLicense().catch(() => message.warning(t("license.statusError")));
+    }
+    // 仅开抽屉时刷新，不随函数身份变化重试
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  /** 提交激活：格式/有效性由 server 权威校验（错误原文透传），成功清空输入并同步状态。 */
+  const onActivate = async () => {
+    if (!code.trim()) return;
+    setActivating(true);
+    try {
+      await activateLicense(code.trim());
+      setCode("");
+      message.success(t("license.activated"));
+    } catch (e) {
+      // server 分支透传后端原文（如"激活码无效，请核对后重试"）
+      message.error(describeApiError(e, t));
+    } finally {
+      setActivating(false);
+    }
+  };
 
   /** 检查 GitHub Release 最新版本：更新→提示下载；已是最新→成功；失败(网络/限流/仓库暂无 Release)→警告。 */
   const checkUpdate = async () => {
@@ -167,6 +217,55 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
               {t("version.check")}
             </Button>
           </div>
+        </div>
+
+        {/* ===== 激活分区：机器指纹 → 发给供应商 → 粘贴激活码 → 永久解锁 ===== */}
+        <div>
+          <Typography.Text strong>{t("settings.license")}</Typography.Text>
+          <Space direction="vertical" size={8} style={{ width: "100%", marginTop: 8 }}>
+            {status ? (
+              status.activated ? (
+                <Alert type="success" showIcon message={t("license.activated")} />
+              ) : remaining > 0 ? (
+                <Alert type="warning" showIcon message={t("license.trial", { n: remaining })} />
+              ) : (
+                <Alert type="error" showIcon message={t("license.trialExhausted")} />
+              )
+            ) : (
+              <Alert type="info" showIcon message={t("license.statusError")} />
+            )}
+            <div>
+              <Typography.Text type="secondary" style={{ fontSize: 12, display: "block" }}>
+                {t("license.fingerprint")}
+              </Typography.Text>
+              {/* copyable 复制无分隔规范串；展示分组格式便于肉眼核对 */}
+              <Typography.Text
+                copyable={{ text: status?.machine_fingerprint ?? "" }}
+                style={{ fontFamily: "monospace", letterSpacing: 1, wordBreak: "break-all" }}
+              >
+                {formatFingerprint(status?.machine_fingerprint ?? "")}
+              </Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12, display: "block" }}>
+                {t("license.fingerprintTip")}
+              </Typography.Text>
+            </div>
+            <Input
+              placeholder={t("license.code.placeholder")}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              disabled={status?.activated}
+              onPressEnter={() => void onActivate()}
+            />
+            <Button
+              type="primary"
+              block
+              loading={activating}
+              disabled={status?.activated || !code.trim()}
+              onClick={() => void onActivate()}
+            >
+              {t("license.activate")}
+            </Button>
+          </Space>
         </div>
 
         {/* ===== 关于分区已隐藏（需求：设置页不展示）；以下代码与注释原样保留，

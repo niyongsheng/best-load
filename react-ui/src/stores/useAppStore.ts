@@ -13,6 +13,10 @@ interface AppState {
   /** 当前页面（切换时 PackingPage 据此暂停/恢复 3D 渲染） */
   currentPage: PageKey;
 
+  /** 设置抽屉开关（App 与 PackingPage 共用：试用耗尽引导「前往激活」） */
+  settingsOpen: boolean;
+  setSettingsOpen: (v: boolean) => void;
+
   /** 装箱规划页：勾选状态 */
   selectedBinIds: string[];
   selectedItemIds: string[];
@@ -45,6 +49,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   items: [],
   loaded: false,
   currentPage: "packing",
+  settingsOpen: false,
+  setSettingsOpen: (v) => set({ settingsOpen: v }),
 
   selectedBinIds: [],
   selectedItemIds: [],
