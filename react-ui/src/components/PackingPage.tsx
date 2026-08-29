@@ -23,7 +23,8 @@ import type { Bin, Item, PlacedItem } from "../types/bindings";
 import { selectTotalCount, useAppStore } from "../stores/useAppStore";
 import {
   selectTrialBlocked,
-  selectTrialRemaining,
+  selectTrialRemainingCount,
+  selectTrialRemainingDays,
   useLicenseStore,
 } from "../stores/useLicenseStore";
 import { useT } from "../i18n/useT";
@@ -80,7 +81,8 @@ export function PackingPage() {
   /** 激活/试用：未激活且试用耗尽 → 按钮禁用 + 引导去设置页（server 403 兜底） */
   const licenseStatus = useLicenseStore((s) => s.status);
   const trialBlocked = useLicenseStore(selectTrialBlocked);
-  const trialRemaining = useLicenseStore(selectTrialRemaining);
+  const trialRemainingCount = useLicenseStore(selectTrialRemainingCount);
+  const trialRemainingDays = useLicenseStore(selectTrialRemainingDays);
   const refreshLicense = useLicenseStore((s) => s.refresh);
 
   const [activeBin, setActiveBin] = useState(0);

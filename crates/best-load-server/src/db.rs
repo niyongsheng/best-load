@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS license (
   activation_code     TEXT,
   activated_at        INTEGER,
   trial_used          INTEGER NOT NULL DEFAULT 0,
+  trial_started_at    INTEGER,
   trial_sig           TEXT NOT NULL
 );
 ";
@@ -81,9 +82,10 @@ fn ensure_columns(conn: &Connection, table: &str, cols: &[(&str, &str)]) -> rusq
     Ok(())
 }
 
-/// 轻量迁移：v1 的 item 表可能缺 `allowed_float_ratio`（0.2 新增）或 `shape`
-///（圆柱体支持新增）列，存在旧库时用 ALTER 补齐：悬空比例缺省 0.25、
-/// 形状缺省 'Cube'（旧数据一律按立方体处理）。
+/// 轻量迁移：旧库缺列用 ALTER 补齐。
+/// item 表：`allowed_float_ratio`（0.2 新增，缺省 0.25）/ `shape`（圆柱体支持新增，
+/// 旧数据一律按立方体处理）。
+/// 注：license 表不做迁移（开发阶段，试用方案变更直接重建 dev.db）。
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     ensure_columns(
         conn,

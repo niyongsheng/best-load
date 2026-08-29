@@ -25,14 +25,40 @@ export const useLicenseStore = create<LicenseState>((set) => ({
   },
 }));
 
-/** 剩余试用次数（未激活且未耗尽时展示用；status 缺失时按 0 处理不主动禁用）。 */
-export function selectTrialRemaining(s: LicenseState): number {
+/** 试用期总天数（与 server 的 TRIAL_DURATION_DAYS 保持一致）。 */
+const TRIAL_DAYS = 14;
+const DAY_SECS = 86400;
+
+/**
+ * 剩余试用次数（未激活时展示用；status 缺失按 0 处理不主动禁用）。
+ * 次数与时长任一触底都需激活（server 端 403 为准，此处仅展示与禁用按钮）。
+ */
+export function selectTrialRemainingCount(s: LicenseState): number {
   const st = s.status;
-  return st ? Math.max(st.trial_limit - st.trial_used, 0) : 0;
+  if (!st) return 0;
+  return Math.max(st.trial_limit - st.trial_used, 0);
 }
 
-/** 试用已耗尽（未激活且用满上限）→ 前端禁用装箱按钮并引导激活。 */
+/**
+ * 剩余试用天数（未激活且未到期时展示用）。
+ * server 返回 unix 秒（到期时间），本机毫秒需 /1000 再比较；
+ * 到期时间缺失（未开始）→ 完整试用期。
+ */
+export function selectTrialRemainingDays(s: LicenseState): number {
+  const st = s.status;
+  if (!st || st.activated) return 0;
+  if (st.trial_expires_at == null) return TRIAL_DAYS; // 未开始 → 完整试用期
+  const left = st.trial_expires_at - Math.floor(Date.now() / 1000);
+  return Math.max(0, Math.ceil(left / DAY_SECS));
+}
+
+/** 试用受限（未激活且次数用尽或已过到期时间）→ 前端禁用装箱按钮并引导激活。 */
 export function selectTrialBlocked(s: LicenseState): boolean {
   const st = s.status;
-  return st != null && !st.activated && st.trial_used >= st.trial_limit;
+  return (
+    st != null &&
+    !st.activated &&
+    (st.trial_used >= st.trial_limit ||
+      (st.trial_expires_at != null && Math.floor(Date.now() / 1000) >= st.trial_expires_at))
+  );
 }

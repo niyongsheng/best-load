@@ -15,7 +15,7 @@ import {
   Typography,
 } from "antd";
 import { useSettingsStore, type ThemeMode } from "../stores/useSettingsStore";
-import { selectTrialRemaining, useLicenseStore } from "../stores/useLicenseStore";
+import { selectTrialRemainingCount, selectTrialRemainingDays, useLicenseStore } from "../stores/useLicenseStore";
 import { useT } from "../i18n/useT";
 import { describeApiError, type Locale } from "../i18n";
 
@@ -112,7 +112,8 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
   const status = useLicenseStore((s) => s.status);
   const refreshLicense = useLicenseStore((s) => s.refresh);
   const activateLicense = useLicenseStore((s) => s.activate);
-  const remaining = useLicenseStore(selectTrialRemaining);
+  const remainingCount = useLicenseStore(selectTrialRemainingCount);
+  const remainingDays = useLicenseStore(selectTrialRemainingDays);
   const [code, setCode] = useState("");
   const [activating, setActivating] = useState(false);
 
@@ -226,8 +227,25 @@ export function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
             {status ? (
               status.activated ? (
                 <Alert type="success" showIcon message={t("license.activated")} />
-              ) : remaining > 0 ? (
-                <Alert type="warning" showIcon message={t("license.trial", { n: remaining })} />
+              ) : remainingCount > 0 && remainingDays > 0 ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message={t("license.trial", { n: remainingCount, m: remainingDays })}
+                  description={
+                    <Space direction="vertical" size={0}>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        {t("license.trialHint")}
+                      </Typography.Text>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        {status.trial_expires_at != null &&
+                          t("license.trialUntil", {
+                            date: new Date(status.trial_expires_at * 1000).toLocaleDateString(),
+                          })}
+                      </Typography.Text>
+                    </Space>
+                  }
+                />
               ) : (
                 <Alert type="error" showIcon message={t("license.trialExhausted")} />
               )

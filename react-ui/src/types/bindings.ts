@@ -68,7 +68,11 @@ export interface PlacedItem {
 	rotation_type: number;
 	/** 货物形状（与 `item_id` 同款消歧命名：`shape` 的含义在 `Item` 上） */
 	item_shape: ItemShape;
-	/** 放置序号（每箱内按真实放置顺序 1 起；用于 3D 预览逐步显示装箱进度） */
+	/**
+	 * 真实放置序号（每箱内按算法实际放置顺序 1 起，可用于回放放置过程）。
+	 * 注意：placed_items 数组顺序 = 算法 put_order 装载顺序（一般装载 x,z,y /
+	 * 顶开装载 z,y,x），与 step 无单调关系；step 承担高亮/行键等身份职责。
+	 */
 	step: number;
 }
 
@@ -148,8 +152,16 @@ export interface LicenseStatus {
 	machine_fingerprint: string;
 	/** 已用试用次数（成功执行装箱 1 次 +1） */
 	trial_used: number;
-	/** 试用上限 */
+	/** 试用次数上限 */
 	trial_limit: number;
+	/**
+	 * 试用开始时间（unix 秒；null = 从未开始——已激活用户不会起算）。
+	 * i64 超出 JS number 安全范围，typeshare 不支持 i64，用 serialized_as 映射：
+	 * 外层 Option 保持可选属性，内层 Option 生成 `| null`（serde 对 None 输出 null）。
+	 */
+	trial_started_at?: number | null;
+	/** 试用到期时间（unix 秒；= 开始时间 + 14 天；未开始为 null） */
+	trial_expires_at?: number | null;
 }
 
 /** 装箱策略：smartpacker 可调开关的组合（对应 UI 的"策略下拉"）。 */

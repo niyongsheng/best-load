@@ -1,4 +1,4 @@
-//! 软件激活：机器指纹 + 激活码 + 试用计数。
+//! 软件激活：机器指纹 + 激活码 + 免费试用（时长 与 次数 双重限制）。
 //!
 //! 离线授权方案（本地 server 与 Tauri 同机运行，指纹在本模块计算，前端零 IPC 新增）：
 //! - 机器指纹 = Crockford32(SHA-256(machine_uid)) 截 25 字符。machine-uid 跨平台取
@@ -7,13 +7,17 @@
 //! - 激活码 = Crockford32(HMAC-SHA256(PRODUCT_SECRET, LIC_DOMAIN || 指纹)) 截 25 字符，
 //!   验证 = 重算 + 常数时间比较。无随机盐 → 供应商离线可重算；`PRODUCT_SECRET` 内嵌
 //!   二进制是离线授权的已知局限（威慑而非 DRM，防君子不防小人）。
-//! - 试用：未激活时**成功执行装箱 1 次 +1**（计算完成后再原子计数，失败/中断不计数）。
-//!   计数 = 条件自增（`trial_used < 上限`，在 with_conn 的 Mutex 闭包内原子，并发不超限）；
-//!   `trial_sig` 用独立消息域签名防手改 SQLite 数字；同时写入系统级影子存储
-//!   （[`trial_shadow`]），卸载重装后按机器指纹恢复累计——试用按机器终身累计。
-//!   软门禁的极限是删除影子文件本身仍可重置（防普通卸载重装，不防专业逆向）。
+//! - 试用：未激活用户**首次启动起算 14 天**（`trial_started_at` 落库），**成功装箱
+//!   1 次 +1**（`trial_used` 原子条件自增，上限 [`TRIAL_LIMIT`]）；**任一满足即需
+//!   激活**：`trial_used >= 30` 或 `now >= 开始时间 + 14 天`。`trial_sig` 用独立
+//!   消息域同时签名次数与开始时间，防手改 SQLite；并写入系统级影子存储
+//!   （[`trial_shadow`]），卸载重装后按机器指纹同时恢复次数（max）与开始时间
+//!   （min）——重装不能重置剩余次数，也不能推迟到期日。软门禁的极限是删除影子
+//!   文件本身仍可重置（防普通卸载重装，不防专业逆向）。
+//! - 时钟回拨只能延长时间维度，次数上限 30 次仍是硬约束；回拨收益被次数兜底
+//!   （网络授时防护过重，开发阶段不引入）。
 //! - 域分离：激活码与签名用不同前缀（LIC_DOMAIN / TRIAL_DOMAIN），杜绝跨用途重放；
-//!   前缀含 v1 方案版本号，未来更换方案时旧码自动失效（"永久有效"仅承诺不编码到期时间）。
+//!   前缀含方案版本号（v2 = 双限方案；开发阶段不做旧版本兼容）。
 
 use std::sync::OnceLock;
 
@@ -25,16 +29,22 @@ use typeshare::typeshare;
 use crate::crypto::{CROCKFORD_ALPHABET, constant_time_eq};
 use crate::trial_shadow;
 
-/// 试用上限（成功执行装箱 1 次 +1，按机器终身累计，重装不重置）。
-pub const TRIAL_LIMIT: u32 = 5;
+/// 免费试用时长（天）。未激活用户自首次启动起算。
+pub const TRIAL_DURATION_DAYS: i64 = 14;
+
+/// 免费试用时长（秒）。
+pub const TRIAL_DURATION_SECS: i64 = TRIAL_DURATION_DAYS * 24 * 60 * 60;
+
+/// 免费试用成功装箱上限（成功执行装箱 1 次 +1，并发原子自增不超限）。
+pub const TRIAL_LIMIT: u32 = 30;
 
 /// 指纹/激活码规范串长度（无分隔；Crockford32 每字符 5 bit）。
 pub const FINGERPRINT_CHARS: usize = 25;
 
 /// 激活码 HMAC 消息域（防与 trial_sig / 影子签名跨用途重放；v1 = 方案版本号）。
 const LIC_DOMAIN: &[u8] = b"best-load:lic:v1:";
-/// 试用计数签名消息域。
-const TRIAL_DOMAIN: &[u8] = b"best-load:trial:v1:";
+/// 试用（次数 + 开始时间）签名消息域（v2 = 双限方案）。
+const TRIAL_DOMAIN: &[u8] = b"best-load:trial:v2:";
 
 /// 本机指纹缓存（[`init`] 时计算一次，会话内稳定）。
 static FINGERPRINT: OnceLock<String> = OnceLock::new();
@@ -49,8 +59,16 @@ pub struct LicenseStatus {
     pub machine_fingerprint: String,
     /// 已用试用次数（成功执行装箱 1 次 +1）
     pub trial_used: u32,
-    /// 试用上限
+    /// 试用次数上限
     pub trial_limit: u32,
+    /// 试用开始时间（unix 秒；null = 从未开始——已激活用户不会起算）。
+    /// i64 超出 JS number 安全范围，typeshare 不支持 i64，用 serialized_as 映射：
+    /// 外层 Option 保持可选属性，内层 Option 生成 `| null`（serde 对 None 输出 null）。
+    #[typeshare(serialized_as = "Option<Option<number>>")]
+    pub trial_started_at: Option<i64>,
+    /// 试用到期时间（unix 秒；= 开始时间 + 14 天；未开始为 null）
+    #[typeshare(serialized_as = "Option<Option<number>>")]
+    pub trial_expires_at: Option<i64>,
 }
 
 /// 激活请求。
@@ -65,8 +83,8 @@ pub struct ActivationRequest {
 pub enum TrialGate {
     /// 已激活，直接放行。
     Activated,
-    /// 未激活，当前已用次数（未达到上限）。
-    Trial(u32),
+    /// 未激活且双限都未触发，当前已用次数与开始时间（payload 供单测断言）。
+    Trial(u32, i64),
 }
 
 /// 激活相关业务错误（HTTP 映射见 lib.rs 的 `From<LicenseError> for ApiError`）。
@@ -80,10 +98,17 @@ pub enum LicenseError {
     Db(rusqlite::Error),
 }
 
-/// 服务启动时调用：计算并缓存本机指纹 → 落库单例行（首建 / 指纹漂移重置）。
+/// 服务启动时调用：计算并缓存本机指纹 → 落库单例行（首建 / 指纹漂移重置）→
+/// 未激活且未起算时启动 14 天试用（写 DB + 影子，二次启动幂等）。
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     let fp = compute_and_cache();
-    reconcile_with(conn, &fp)
+    init_impl(
+        conn,
+        &fp,
+        unix_now,
+        trial_shadow::read_trial,
+        trial_shadow::write_trial,
+    )
 }
 
 /// 会话内稳定的本机指纹（规范 25 字符，无分隔）。
@@ -103,11 +128,17 @@ pub fn activate(conn: &Connection, raw_code: &str) -> Result<LicenseStatus, Lice
     activate_impl(conn, &fp, raw_code, trial_shadow::read_trial)
 }
 
-/// 装箱门禁（计算前快照检查，无副作用）：已激活放行；未激活且未耗尽放行；耗尽 → 拒绝。
-/// 真正的计数在计算成功后由 [`record_trial`] 原子执行。
+/// 装箱门禁（计算前快照检查，无副作用）：已激活放行；未激活且次数/时长任一未触发
+/// 放行；任一触发 → 拒绝。
 pub fn check_trial(conn: &Connection) -> Result<TrialGate, LicenseError> {
     let fp = current_fingerprint();
-    check_trial_impl(conn, &fp, trial_shadow::read_trial)
+    check_trial_impl(
+        conn,
+        &fp,
+        unix_now,
+        trial_shadow::read_trial,
+        trial_shadow::write_trial,
+    )
 }
 
 /// 装箱成功后计数：原子条件自增（`trial_used < 上限`，并发请求只有一个成功），
@@ -130,16 +161,44 @@ pub fn generate_code(raw_fp: &str) -> Result<String, String> {
 
 // ---------- 内部实现（全部显式传指纹，便于单测注入；公开入口取缓存指纹） ----------
 
-/// 首建/对齐单例行：行缺失时建行（指纹=当前、试用 0 带签）；指纹漂移
-/// （重装系统/换硬件/整库拷贝）→ 清激活 + 重置试用，按新机处理。
+/// 服务启动的试用初始化：指纹对齐 → 篡改检测 → 与影子对齐（次数 max / 时间 min，
+/// 卸载重装后影子恢复累计，否则 init 直接写新值会覆盖旧影子）→ 未激活用户首次
+/// 起算 14 天试用（写 DB + 影子，二次启动幂等）。
+fn init_impl(
+    conn: &Connection,
+    fp: &str,
+    now_fn: impl Fn() -> i64,
+    read_shadow: impl Fn(&str) -> Option<(u32, i64)>,
+    write_shadow: impl Fn(&str, u32, i64),
+) -> rusqlite::Result<()> {
+    reconcile_with(conn, fp)?;
+    let row = verify_and_reset_row(conn, fp)?;
+    if is_activated(&row, fp) {
+        return Ok(()); // 已激活用户不启动试用计时
+    }
+    let (used, started) =
+        merge_shadow(conn, fp, row.trial_used, row.trial_started_at, read_shadow)?;
+    if started.is_none() {
+        let t = now_fn();
+        conn.execute(
+            "UPDATE license SET trial_started_at = ?1, trial_sig = ?2 WHERE id = 1",
+            params![t, sign_trial(used, Some(t))],
+        )?;
+        write_shadow(fp, used, t);
+    }
+    Ok(())
+}
+
+/// 首建/对齐单例行：行缺失时建行（指纹=当前、试用清零带签）；指纹漂移
+/// （重装系统/换硬件/整库拷贝）→ 清激活 + 重置试用，按新机处理（全新 30 次 + 14 天）。
 fn reconcile_with(conn: &Connection, fp: &str) -> rusqlite::Result<()> {
     ensure_row(conn, fp)?;
     conn.execute(
         "UPDATE license
          SET machine_fingerprint = ?1, activation_code = NULL, activated_at = NULL,
-             trial_used = 0, trial_sig = ?2
+             trial_used = 0, trial_started_at = NULL, trial_sig = ?2
          WHERE id = 1 AND machine_fingerprint != ?1",
-        params![fp, sign_trial(0)],
+        params![fp, sign_trial(0, None)],
     )?;
     Ok(())
 }
@@ -147,9 +206,10 @@ fn reconcile_with(conn: &Connection, fp: &str) -> rusqlite::Result<()> {
 /// 行缺失时补建（运行中被删库的兜底，不做漂移重置）。
 fn ensure_row(conn: &Connection, fp: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT OR IGNORE INTO license (id, machine_fingerprint, activation_code, activated_at, trial_used, trial_sig)
-         VALUES (1, ?1, NULL, NULL, 0, ?2)",
-        params![fp, sign_trial(0)],
+        "INSERT OR IGNORE INTO license
+           (id, machine_fingerprint, activation_code, activated_at, trial_used, trial_started_at, trial_sig)
+         VALUES (1, ?1, NULL, NULL, 0, NULL, ?2)",
+        params![fp, sign_trial(0, None)],
     )
     .map(|_| ())
 }
@@ -161,37 +221,49 @@ fn verify_and_reset_row(conn: &Connection, fp: &str) -> rusqlite::Result<LicRow>
     let row = read_row(conn)?.expect("ensure_row 后必有单例行");
     if constant_time_eq(
         row.trial_sig.as_bytes(),
-        sign_trial(row.trial_used).as_bytes(),
+        sign_trial(row.trial_used, row.trial_started_at).as_bytes(),
     ) {
         return Ok(row);
     }
     conn.execute(
-        "UPDATE license SET trial_used = 0, trial_sig = ?1 WHERE id = 1",
-        params![sign_trial(0)],
+        "UPDATE license SET trial_used = 0, trial_started_at = NULL, trial_sig = ?1 WHERE id = 1",
+        params![sign_trial(0, None)],
     )?;
     Ok(read_row(conn)?.expect("重置后必有单例行"))
 }
 
-/// 终身累计：试用计数 = max(DB, 影子)。影子更大 → 判定发生过卸载重装（DB 被清），
-/// 以影子为准并回写 DB 保持两侧一致；DB 被手改清零时同样被影子兜住。
+/// 终身累计：试用次数 = max(DB, 影子)，开始时间 = min(DB, 影子)。影子任一维度更
+/// 严格 → 判定发生过卸载重装（DB 被清），以影子为准并回写 DB 保持两侧一致；
+/// DB 被手改清零/改早时同样被影子兜住。返回合并后的 (used, started)。
 fn merge_shadow(
     conn: &Connection,
     fp: &str,
     db_used: u32,
-    read_shadow: impl Fn(&str) -> Option<u32>,
-) -> rusqlite::Result<u32> {
-    let Some(shadow) = read_shadow(fp) else {
-        return Ok(db_used);
+    db_started: Option<i64>,
+    read_shadow: impl Fn(&str) -> Option<(u32, i64)>,
+) -> rusqlite::Result<(u32, Option<i64>)> {
+    let Some((shadow_used, shadow_started)) = read_shadow(fp) else {
+        return Ok((db_used, db_started));
     };
-    if shadow > db_used {
+    let used = db_used.max(shadow_used);
+    // 影子更早（或 DB 尚未起算）→ 采用影子；否则保持 DB。
+    let started = match db_started {
+        Some(db) => {
+            if shadow_started < db {
+                Some(shadow_started)
+            } else {
+                Some(db)
+            }
+        }
+        None => Some(shadow_started),
+    };
+    if used != db_used || started != db_started {
         conn.execute(
-            "UPDATE license SET trial_used = ?1, trial_sig = ?2 WHERE id = 1",
-            params![shadow, sign_trial(shadow)],
+            "UPDATE license SET trial_used = ?1, trial_started_at = ?2, trial_sig = ?3 WHERE id = 1",
+            params![used, started, sign_trial(used, started)],
         )?;
-        Ok(shadow)
-    } else {
-        Ok(db_used)
     }
+    Ok((used, started))
 }
 
 /// 激活判定（纯函数，行内数据）：不读任何持久化布尔，每次用「当前指纹」重算激活码
@@ -206,15 +278,18 @@ fn is_activated(row: &LicRow, fp: &str) -> bool {
 fn status_impl(
     conn: &Connection,
     fp: &str,
-    read_shadow: impl Fn(&str) -> Option<u32>,
+    read_shadow: impl Fn(&str) -> Option<(u32, i64)>,
 ) -> rusqlite::Result<LicenseStatus> {
     let row = verify_and_reset_row(conn, fp)?;
-    let trial_used = merge_shadow(conn, fp, row.trial_used, read_shadow)?;
+    let (used, started) =
+        merge_shadow(conn, fp, row.trial_used, row.trial_started_at, read_shadow)?;
     Ok(LicenseStatus {
         activated: is_activated(&row, fp),
         machine_fingerprint: fp.to_string(),
-        trial_used,
+        trial_used: used,
         trial_limit: TRIAL_LIMIT,
+        trial_started_at: started,
+        trial_expires_at: started.map(|t| t + TRIAL_DURATION_SECS),
     })
 }
 
@@ -222,7 +297,7 @@ fn activate_impl(
     conn: &Connection,
     fp: &str,
     raw_code: &str,
-    read_shadow: impl Fn(&str) -> Option<u32>,
+    read_shadow: impl Fn(&str) -> Option<(u32, i64)>,
 ) -> Result<LicenseStatus, LicenseError> {
     ensure_row(conn, fp).map_err(LicenseError::Db)?;
     let code = normalize_code(raw_code).map_err(LicenseError::BadRequest)?;
@@ -240,26 +315,45 @@ fn activate_impl(
 fn check_trial_impl(
     conn: &Connection,
     fp: &str,
-    read_shadow: impl Fn(&str) -> Option<u32>,
+    now_fn: impl Fn() -> i64,
+    read_shadow: impl Fn(&str) -> Option<(u32, i64)>,
+    write_shadow: impl Fn(&str, u32, i64),
 ) -> Result<TrialGate, LicenseError> {
     let row = verify_and_reset_row(conn, fp).map_err(LicenseError::Db)?;
     if is_activated(&row, fp) {
         return Ok(TrialGate::Activated);
     }
-    let used = merge_shadow(conn, fp, row.trial_used, read_shadow).map_err(LicenseError::Db)?;
-    if used >= TRIAL_LIMIT {
+    let (used, started) =
+        match merge_shadow(conn, fp, row.trial_used, row.trial_started_at, read_shadow)
+            .map_err(LicenseError::Db)?
+        {
+            (used, Some(t)) => (used, t),
+            (used, None) => {
+                // 防御：运行中被删库等导致开始时间缺失，当场起算并同步影子，
+                // 否则「删库 → 重新起算」即绕过影子层无限续期。
+                let t = now_fn();
+                conn.execute(
+                    "UPDATE license SET trial_started_at = ?1, trial_sig = ?2 WHERE id = 1",
+                    params![t, sign_trial(used, Some(t))],
+                )
+                .map_err(LicenseError::Db)?;
+                write_shadow(fp, used, t);
+                (used, t)
+            }
+        };
+    if used >= TRIAL_LIMIT || now_fn() >= started + TRIAL_DURATION_SECS {
         return Err(LicenseError::Forbidden(
-            "试用次数已用完，请前往「设置 → 激活」解锁".into(),
+            "试用已结束（次数用尽或超出时限），请前往「设置 → 激活」解锁".into(),
         ));
     }
-    Ok(TrialGate::Trial(used))
+    Ok(TrialGate::Trial(used, started))
 }
 
 fn record_trial_impl(
     conn: &Connection,
     fp: &str,
-    read_shadow: impl Fn(&str) -> Option<u32>,
-    write_shadow: impl Fn(&str, u32),
+    read_shadow: impl Fn(&str) -> Option<(u32, i64)>,
+    write_shadow: impl Fn(&str, u32, i64),
 ) -> Result<u32, LicenseError> {
     // 原子条件自增：并发请求同时完成时只有一个成功，不会突破上限。
     // （with_conn 的 Mutex 闭包内调用，检查与自增之间无其他写者。）
@@ -271,39 +365,44 @@ fn record_trial_impl(
         .map_err(LicenseError::Db)?;
     if changed == 0 {
         return Err(LicenseError::Forbidden(
-            "试用次数已用完，请前往「设置 → 激活」解锁".into(),
+            "试用已结束（次数用尽或超出时限），请前往「设置 → 激活」解锁".into(),
         ));
     }
     // 条件自增使签名失效：读新值 → 与影子对齐 → 重签 + 影子同步
     let row = read_row(conn)
         .map_err(LicenseError::Db)?
         .expect("自增后必有单例行");
-    let used = merge_shadow(conn, fp, row.trial_used, read_shadow).map_err(LicenseError::Db)?;
+    let (used, started) = merge_shadow(conn, fp, row.trial_used, row.trial_started_at, read_shadow)
+        .map_err(LicenseError::Db)?;
     conn.execute(
         "UPDATE license SET trial_sig = ?1 WHERE id = 1",
-        params![sign_trial(used)],
+        params![sign_trial(used, started)],
     )
     .map_err(LicenseError::Db)?;
     // 影子同步：卸载重装后据此恢复累计（失败静默，DB 仍是会话内底账）
-    write_shadow(fp, used);
+    if let Some(t) = started {
+        write_shadow(fp, used, t);
+    }
     Ok(used)
 }
 
 struct LicRow {
     activation_code: Option<String>,
     trial_used: u32,
+    trial_started_at: Option<i64>,
     trial_sig: String,
 }
 
 fn read_row(conn: &Connection) -> rusqlite::Result<Option<LicRow>> {
     conn.query_row(
-        "SELECT activation_code, trial_used, trial_sig FROM license WHERE id = 1",
+        "SELECT activation_code, trial_used, trial_started_at, trial_sig FROM license WHERE id = 1",
         [],
         |row| {
             Ok(LicRow {
                 activation_code: row.get(0)?,
                 trial_used: row.get::<_, i64>(1)? as u32,
-                trial_sig: row.get(2)?,
+                trial_started_at: row.get(2)?,
+                trial_sig: row.get(3)?,
             })
         },
     )
@@ -348,9 +447,11 @@ fn code_for(fp: &str) -> String {
     token[..FINGERPRINT_CHARS].to_string()
 }
 
-/// 试用计数签名：HMAC(secret, TRIAL_DOMAIN || 次数) 前 10 字节 → 16 字符（80 bit 恰好）。
-fn sign_trial(used: u32) -> String {
-    crate::crypto::token(TRIAL_DOMAIN, used.to_string().as_bytes(), 10)
+/// 试用（次数 + 开始时间）签名：HMAC(secret, TRIAL_DOMAIN || "次数|时间") 前 10 字节
+/// → 16 字符（80 bit 恰好）。NULL 时间签 "none" 占位，任一侧被手改均校验失败。
+fn sign_trial(used: u32, started: Option<i64>) -> String {
+    let started_str = started.map_or_else(|| "none".to_string(), |t| t.to_string());
+    crate::crypto::token(TRIAL_DOMAIN, format!("{used}|{started_str}").as_bytes(), 10)
 }
 
 // ---------- 归一化 ----------
@@ -401,10 +502,18 @@ fn unix_now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::path::PathBuf;
+    use std::rc::Rc;
 
     /// 固定测试指纹（25 个合法 Crockford 字符），避免触碰 machine_uid。
     const TEST_FP: &str = "0123456789ABCDEFGHJKMNPQR";
+
+    /// 基准"首次启动"时刻（unix 秒），与真实时间无关。
+    const T0: i64 = 1_700_000_000;
+
+    /// 一天的秒数。
+    const DAY: i64 = 86400;
 
     fn conn() -> Connection {
         let c = Connection::open_in_memory().unwrap();
@@ -424,34 +533,52 @@ mod tests {
         out
     }
 
+    /// 可变时钟桩：返回 (推进句柄, 读取闭包)，初始停在 T0；推进句柄模拟时间流逝。
+    /// 过期边界（第 13/14 天）只能靠注入时钟测试——签名不可伪造，改系统时间不必要。
+    fn clock() -> (Rc<Cell<i64>>, impl Fn() -> i64) {
+        let now = Rc::new(Cell::new(T0));
+        let reader = {
+            let now = now.clone();
+            move || now.get()
+        };
+        (now, reader)
+    }
+
     /// 影子桩：无影子（大多数单测不触碰真实系统位置）。
-    fn no_shadow(_fp: &str) -> Option<u32> {
+    fn no_shadow(_fp: &str) -> Option<(u32, i64)> {
         None
     }
 
-    fn no_write(_fp: &str, _used: u32) {}
+    fn no_write(_fp: &str, _used: u32, _started: i64) {}
 
     /// 文件影子桩：读写临时文件（重装/篡改模拟用；每个测试独立路径避免并行干扰）。
     /// 闭包各自持有路径克隆，返回原路径供清理。
-    fn shadow_stubs(name: &str) -> (impl Fn(&str) -> Option<u32>, impl Fn(&str, u32), PathBuf) {
+    #[allow(clippy::type_complexity)] // 影子桩闭包签名，测试专用
+    fn shadow_stubs(
+        name: &str,
+    ) -> (
+        impl Fn(&str) -> Option<(u32, i64)>,
+        impl Fn(&str, u32, i64),
+        PathBuf,
+    ) {
         let path =
             std::env::temp_dir().join(format!("bl-lic-shadow-{name}-{}", std::process::id()));
         let read_path = path.clone();
         let write_path = path.clone();
         (
             move |fp: &str| crate::trial_shadow::read_from_file(fp, &read_path),
-            move |fp: &str, used: u32| {
-                let _ = crate::trial_shadow::write_to_file(fp, used, &write_path);
+            move |fp: &str, used: u32, started: i64| {
+                let _ = crate::trial_shadow::write_to_file(fp, used, started, &write_path);
             },
             path,
         )
     }
 
-    /// 未激活状态下依次 check + record（模拟一次成功装箱）。
-    fn run_once(conn: &Connection, fp: &str) -> u32 {
+    /// 未激活状态下依次 check + record（模拟一次成功装箱），返回已用次数。
+    fn run_once(conn: &Connection, fp: &str, now_fn: &impl Fn() -> i64) -> u32 {
         assert!(matches!(
-            check_trial_impl(conn, fp, no_shadow),
-            Ok(TrialGate::Trial(_))
+            check_trial_impl(conn, fp, now_fn, no_shadow, no_write).unwrap(),
+            TrialGate::Trial(_, _)
         ));
         record_trial_impl(conn, fp, no_shadow, no_write).unwrap()
     }
@@ -493,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn 首建行试用为零且激活为否() {
+    fn 首建行试用清零且激活为否() {
         let c = conn();
         reconcile_with(&c, TEST_FP).unwrap();
         let st = status_impl(&c, TEST_FP, no_shadow).unwrap();
@@ -501,6 +628,41 @@ mod tests {
         assert_eq!(st.trial_used, 0);
         assert_eq!(st.trial_limit, TRIAL_LIMIT);
         assert_eq!(st.machine_fingerprint, TEST_FP);
+    }
+
+    #[test]
+    fn 首次init起算试用且幂等() {
+        let c = conn();
+        let (_, now) = clock();
+        init_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap();
+        let st = status_impl(&c, TEST_FP, no_shadow).unwrap();
+        assert!(!st.activated);
+        assert_eq!(st.trial_used, 0);
+        assert_eq!(st.trial_started_at, Some(T0));
+        assert_eq!(st.trial_expires_at, Some(T0 + TRIAL_DURATION_SECS));
+        // 二次启动（时间已流逝）不覆盖开始时间
+        let (advance, later) = clock();
+        advance.set(T0 + 3 * DAY);
+        init_impl(&c, TEST_FP, &later, no_shadow, no_write).unwrap();
+        assert_eq!(
+            status_impl(&c, TEST_FP, no_shadow)
+                .unwrap()
+                .trial_started_at,
+            Some(T0)
+        );
+    }
+
+    #[test]
+    fn 已激活用户不启动试用计时() {
+        let c = conn();
+        activate_impl(&c, TEST_FP, &generate_code(TEST_FP).unwrap(), no_shadow).unwrap();
+        let (_, now) = clock();
+        init_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap();
+        let st = status_impl(&c, TEST_FP, no_shadow).unwrap();
+        assert!(st.activated);
+        assert_eq!(st.trial_used, 0);
+        assert_eq!(st.trial_started_at, None);
+        assert_eq!(st.trial_expires_at, None);
     }
 
     #[test]
@@ -523,17 +685,19 @@ mod tests {
         let st = status_impl(&c, &other, no_shadow).unwrap();
         assert!(!st.activated);
         assert_eq!(st.trial_used, 0);
+        assert_eq!(st.trial_started_at, None);
     }
 
     #[test]
-    fn 五次成功装箱后第六次拒绝() {
+    fn 三十次成功装箱后第三十一次拒绝() {
         let c = conn();
-        reconcile_with(&c, TEST_FP).unwrap();
-        for i in 1..=5u32 {
-            assert_eq!(run_once(&c, TEST_FP), i);
+        let (_, now) = clock();
+        init_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap();
+        for i in 1..=30u32 {
+            assert_eq!(run_once(&c, TEST_FP, &now), i);
         }
         assert!(matches!(
-            check_trial_impl(&c, TEST_FP, no_shadow),
+            check_trial_impl(&c, TEST_FP, &now, no_shadow, no_write),
             Err(LicenseError::Forbidden(_))
         ));
     }
@@ -541,19 +705,72 @@ mod tests {
     #[test]
     fn 并发计数不超上限() {
         let c = conn();
-        reconcile_with(&c, TEST_FP).unwrap();
-        for i in 1..=5u32 {
+        let (_, now) = clock();
+        init_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap();
+        for i in 1..=30u32 {
             assert_eq!(
                 record_trial_impl(&c, TEST_FP, no_shadow, no_write).unwrap(),
                 i
             );
         }
-        // 第 6 次原子自增失败（条件不满足），不会出现 6
+        // 第 31 次原子自增失败（条件不满足），不会出现 31
         assert!(matches!(
             record_trial_impl(&c, TEST_FP, no_shadow, no_write),
             Err(LicenseError::Forbidden(_))
         ));
-        assert_eq!(status_impl(&c, TEST_FP, no_shadow).unwrap().trial_used, 5);
+        assert_eq!(status_impl(&c, TEST_FP, no_shadow).unwrap().trial_used, 30);
+    }
+
+    #[test]
+    fn 试用期内在最后时刻放行到期后拒绝() {
+        let c = conn();
+        let (advance, now) = clock();
+        init_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap();
+        // 第 13 天仍可用
+        advance.set(T0 + 13 * DAY + 12 * 3600);
+        assert!(matches!(
+            check_trial_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap(),
+            TrialGate::Trial(0, _)
+        ));
+        // 差 1 秒到期 → 放行
+        advance.set(T0 + TRIAL_DURATION_SECS - 1);
+        assert!(matches!(
+            check_trial_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap(),
+            TrialGate::Trial(_, _)
+        ));
+        // 恰好到期 → 403
+        advance.set(T0 + TRIAL_DURATION_SECS);
+        assert!(matches!(
+            check_trial_impl(&c, TEST_FP, &now, no_shadow, no_write),
+            Err(LicenseError::Forbidden(_))
+        ));
+    }
+
+    #[test]
+    fn 双限任一触发即拒绝() {
+        // 次数维度：30 次用满但未到期 → 拒绝（次数优先兜底）
+        let c = conn();
+        let (_, now) = clock();
+        init_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap();
+        for _ in 0..30u32 {
+            record_trial_impl(&c, TEST_FP, no_shadow, no_write).unwrap();
+        }
+        assert!(matches!(
+            check_trial_impl(&c, TEST_FP, &now, no_shadow, no_write),
+            Err(LicenseError::Forbidden(_))
+        ));
+        // 时间维度：29 次（未用满）但已到期 → 拒绝（时间维度兜底）
+        let c2 = conn();
+        let (advance2, now2) = clock();
+        init_impl(&c2, TEST_FP, &now2, no_shadow, no_write).unwrap();
+        for _ in 0..29u32 {
+            record_trial_impl(&c2, TEST_FP, no_shadow, no_write).unwrap();
+        }
+        advance2.set(T0 + TRIAL_DURATION_SECS);
+        assert!(matches!(
+            check_trial_impl(&c2, TEST_FP, &now2, no_shadow, no_write),
+            Err(LicenseError::Forbidden(_))
+        ));
     }
 
     #[test]
@@ -583,84 +800,146 @@ mod tests {
     }
 
     #[test]
-    fn 篡改试用计数被签名校验重置() {
+    fn 篡改次数或开始时间被签名校验重置() {
         let c = conn();
-        reconcile_with(&c, TEST_FP).unwrap();
-        run_once(&c, TEST_FP);
-        c.execute("UPDATE license SET trial_used = 9 WHERE id = 1", [])
+        let (_, now) = clock();
+        init_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap();
+        record_trial_impl(&c, TEST_FP, no_shadow, no_write).unwrap(); // used = 1
+        // 手改次数（改多）且不重签 → 校验失败重置清零
+        c.execute("UPDATE license SET trial_used = 29 WHERE id = 1", [])
             .unwrap();
         assert_eq!(status_impl(&c, TEST_FP, no_shadow).unwrap().trial_used, 0);
+        // 手改开始时间（改早想多拿试用）→ 重置未开始
+        c.execute(
+            "UPDATE license SET trial_started_at = ?1 WHERE id = 1",
+            params![T0 - 999 * DAY],
+        )
+        .unwrap();
+        assert_eq!(
+            status_impl(&c, TEST_FP, no_shadow)
+                .unwrap()
+                .trial_started_at,
+            None
+        );
     }
 
     #[test]
-    fn 已激活后直接放行() {
-        let c = conn();
-        reconcile_with(&c, TEST_FP).unwrap();
-        activate_impl(&c, TEST_FP, &generate_code(TEST_FP).unwrap(), no_shadow).unwrap();
-        assert!(matches!(
-            check_trial_impl(&c, TEST_FP, no_shadow).unwrap(),
-            TrialGate::Activated
-        ));
-        // 激活用户不计数：record 不被调用，trial_used 保持 0
-        assert_eq!(status_impl(&c, TEST_FP, no_shadow).unwrap().trial_used, 0);
-    }
-
-    #[test]
-    fn 删除行后自动重建() {
-        let c = conn();
-        reconcile_with(&c, TEST_FP).unwrap();
-        c.execute("DELETE FROM license", []).unwrap();
-        let st = status_impl(&c, TEST_FP, no_shadow).unwrap();
-        assert!(!st.activated);
-        assert_eq!(st.trial_used, 0);
-    }
-
-    #[test]
-    fn 卸载重装后试用不重置() {
-        let (shadow_read, shadow_write, path) = shadow_stubs("reinstall");
+    fn 手改次数或开始时间被影子兜住() {
+        let (shadow_read, shadow_write, path) = shadow_stubs("tamper");
         let _ = std::fs::remove_file(&path);
-        // 原机：5 次成功装箱（DB 与影子同步写入）
+        // 原机：首启起算 T0，成功装箱 3 次（影子同步 (3, T0)）
         let c1 = conn();
-        reconcile_with(&c1, TEST_FP).unwrap();
-        for _ in 0..5u32 {
-            assert!(matches!(
-                check_trial_impl(&c1, TEST_FP, &shadow_read).unwrap(),
-                TrialGate::Trial(_)
-            ));
+        let (_, now) = clock();
+        init_impl(&c1, TEST_FP, &now, &shadow_read, &shadow_write).unwrap();
+        for _ in 0..3u32 {
             record_trial_impl(&c1, TEST_FP, &shadow_read, &shadow_write).unwrap();
         }
-        // 卸载重装：全新 DB（试用 0），影子仍在 → 累计恢复为 5，第 6 次仍拒绝
+        assert_eq!(
+            status_impl(&c1, TEST_FP, &shadow_read).unwrap().trial_used,
+            3
+        );
+        // 手改 DB：次数清零 + 开始时间改到未来且破坏签名 → verify 重置 → merge 拉回影子
+        c1.execute(
+            "UPDATE license SET trial_used = 0, trial_started_at = ?1, trial_sig = '' WHERE id = 1",
+            params![T0 + 100 * DAY],
+        )
+        .unwrap();
+        let st = status_impl(&c1, TEST_FP, &shadow_read).unwrap();
+        assert_eq!(st.trial_used, 3);
+        assert_eq!(st.trial_started_at, Some(T0));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn merge_shadow取次数更大时间更早并回写() {
+        // 影子次数更小 + 时间更晚 → 保持 DB
+        let c = conn();
+        reconcile_with(&c, TEST_FP).unwrap();
+        c.execute(
+            "UPDATE license SET trial_used = 2, trial_started_at = ?1, trial_sig = ?2 WHERE id = 1",
+            params![T0, sign_trial(2, Some(T0))],
+        )
+        .unwrap();
+        let st = status_impl(&c, TEST_FP, |_| Some((1, T0 + 5 * DAY))).unwrap();
+        assert_eq!(st.trial_used, 2);
+        assert_eq!(st.trial_started_at, Some(T0));
+        // 影子次数更大 + 时间更早 → 以影子为准并回写 DB
+        let st = status_impl(&c, TEST_FP, |_| Some((9, T0 - 5 * DAY))).unwrap();
+        assert_eq!(st.trial_used, 9);
+        assert_eq!(st.trial_started_at, Some(T0 - 5 * DAY));
+        let row = read_row(&c).unwrap().unwrap();
+        assert_eq!(row.trial_used, 9);
+        assert_eq!(row.trial_started_at, Some(T0 - 5 * DAY));
+        // DB 为空（重装）且影子存在 → 采用影子
         let c2 = conn();
+        let st = status_impl(&c2, TEST_FP, |_| Some((7, T0))).unwrap();
+        assert_eq!(st.trial_used, 7);
+        assert_eq!(st.trial_expires_at, Some(T0 + TRIAL_DURATION_SECS));
+        // 两侧都空 → 清零未开始
+        let c3 = conn();
+        assert_eq!(status_impl(&c3, TEST_FP, no_shadow).unwrap().trial_used, 0);
+        assert_eq!(
+            status_impl(&c3, TEST_FP, no_shadow)
+                .unwrap()
+                .trial_started_at,
+            None
+        );
+    }
+
+    #[test]
+    fn 卸载重装后次数与到期日不重置() {
+        let (shadow_read, shadow_write, path) = shadow_stubs("reinstall");
+        let _ = std::fs::remove_file(&path);
+        // 原机：首启起算 T0，成功装箱 5 次（影子同步 (5, T0)）
+        let c1 = conn();
+        let (_, now) = clock();
+        init_impl(&c1, TEST_FP, &now, &shadow_read, &shadow_write).unwrap();
+        for _ in 0..5u32 {
+            record_trial_impl(&c1, TEST_FP, &shadow_read, &shadow_write).unwrap();
+        }
+        // 卸载重装：全新 DB、时间已过 5 天 → init 拉回影子 (5, T0)
+        let (advance, later) = clock();
+        advance.set(T0 + 5 * DAY);
+        let c2 = conn();
+        init_impl(&c2, TEST_FP, &later, &shadow_read, &shadow_write).unwrap();
         let st = status_impl(&c2, TEST_FP, &shadow_read).unwrap();
-        assert_eq!(st.trial_used, 5);
+        assert_eq!(st.trial_used, 5); // 次数恢复
+        assert_eq!(st.trial_started_at, Some(T0)); // 到期日不变
+        // 距到期还剩 9 天、次数 5 次 → 仍在试用内
         assert!(matches!(
-            check_trial_impl(&c2, TEST_FP, &shadow_read),
+            check_trial_impl(&c2, TEST_FP, &later, &shadow_read, &shadow_write).unwrap(),
+            TrialGate::Trial(5, _)
+        ));
+        // 再过 9 天 → 时间维度到期 403
+        advance.set(T0 + TRIAL_DURATION_SECS);
+        assert!(matches!(
+            check_trial_impl(&c2, TEST_FP, &later, &shadow_read, &shadow_write),
             Err(LicenseError::Forbidden(_))
         ));
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
-    fn 手改数据库清零被影子兜住() {
-        let (shadow_read, shadow_write, path) = shadow_stubs("tamper");
-        let _ = std::fs::remove_file(&path);
-        let c1 = conn();
-        reconcile_with(&c1, TEST_FP).unwrap();
-        for _ in 0..3u32 {
-            check_trial_impl(&c1, TEST_FP, &shadow_read).unwrap();
-            record_trial_impl(&c1, TEST_FP, &shadow_read, &shadow_write).unwrap();
-        }
-        // 手改 DB：trial_used=0 且破坏签名（verify 重置为 0），影子仍记 3 → max 兜住
-        let c2 = conn();
-        c2.execute(
-            "UPDATE license SET trial_used = 0, trial_sig = '' WHERE id = 1",
-            [],
-        )
-        .unwrap();
+    fn 删除行后自动重建并防御起算() {
+        let c = conn();
+        let (_, now) = clock();
+        init_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap();
+        c.execute("DELETE FROM license", []).unwrap();
+        // status 只读展示：重建后清零未开始（不落时间）
+        let st = status_impl(&c, TEST_FP, no_shadow).unwrap();
+        assert!(!st.activated);
+        assert_eq!(st.trial_used, 0);
+        assert_eq!(st.trial_started_at, None);
+        // 装箱门禁防御性起算（无影子可拉时当场起算并同步影子）
+        assert!(matches!(
+            check_trial_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap(),
+            TrialGate::Trial(0, _)
+        ));
         assert_eq!(
-            status_impl(&c2, TEST_FP, &shadow_read).unwrap().trial_used,
-            3
+            status_impl(&c, TEST_FP, no_shadow)
+                .unwrap()
+                .trial_started_at,
+            Some(T0)
         );
-        let _ = std::fs::remove_file(&path);
     }
 }

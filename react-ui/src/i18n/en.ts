@@ -52,8 +52,10 @@ export const en: Record<MessageKey, string> = {
   // —— License / activation ——
   "settings.license": "License",
   "license.activated": "Activated. Thank you for your support!",
-  "license.trial": "Trial mode: {n} free pack(s) left",
-  "license.trialExhausted": "Trial limit reached. Activate to continue",
+  "license.trial": "Trial mode: {n} pack(s) · {m} day(s) left",
+  "license.trialHint": "14-day free trial starts at first launch",
+  "license.trialUntil": "Trial ends: {date}",
+  "license.trialExhausted": "Trial ended (limit reached or time expired). Activate to continue",
   "license.fingerprint": "Machine fingerprint",
   "license.fingerprintTip": "Send the fingerprint above to your vendor to get an activation code",
   "license.code": "Activation code",

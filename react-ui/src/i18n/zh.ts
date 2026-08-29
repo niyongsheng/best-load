@@ -51,8 +51,10 @@ export const zh = {
   // —— 激活 ——
   "settings.license": "激活",
   "license.activated": "已激活，感谢支持！",
-  "license.trial": "试用模式：剩余 {n} 次免费装箱",
-  "license.trialExhausted": "试用次数已用完，激活后即可继续使用",
+  "license.trial": "试用模式：剩余 {n} 次免费装箱 · {m} 天",
+  "license.trialHint": "14 天免费试用自首次启动起算",
+  "license.trialUntil": "试用截止：{date}",
+  "license.trialExhausted": "试用已结束（次数用尽或超出时限），激活后即可继续使用",
   "license.fingerprint": "机器指纹",
   "license.fingerprintTip": "将上方指纹发送给供应商，获取专属激活码",
   "license.code": "激活码",
