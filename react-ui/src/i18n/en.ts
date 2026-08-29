@@ -169,8 +169,7 @@ export const en: Record<MessageKey, string> = {
   "pack.emptyResult": "None of the selected bin types can hold any items. Adjust the bin types or items on the left.",
   "pack.listTitle": "Placed items ({n})",
   "pack.exportExcel": "Export Excel",
-  "pack.exportOk": "Exported {n} bin types",
-  "pack.col.binNo": "Bin No.",
+  "pack.exportOk": "Exported {n} boxes",
 
   // —— 3D view ——
   "view.perspective": "Perspective",

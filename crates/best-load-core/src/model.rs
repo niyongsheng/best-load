@@ -149,7 +149,9 @@ pub struct PlacedItem {
     pub rotation_type: u8,
     /// 货物形状（与 `item_id` 同款消歧命名：`shape` 的含义在 `Item` 上）
     pub item_shape: ItemShape,
-    /// 放置序号（每箱内按真实放置顺序 1 起；用于 3D 预览逐步显示装箱进度）
+    /// 真实放置序号（每箱内按算法实际放置顺序 1 起，可用于回放放置过程）。
+    /// 注意：placed_items 数组顺序 = 算法 put_order 装载顺序（一般装载 x,z,y /
+    /// 顶开装载 z,y,x），与 step 无单调关系；step 承担高亮/行键等身份职责。
     pub step: u32,
 }
 

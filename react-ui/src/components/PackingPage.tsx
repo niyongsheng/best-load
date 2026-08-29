@@ -148,7 +148,13 @@ export function PackingPage() {
 
   const placedColumns = useMemo<ColumnsType<PlacedItem>>(
     () => [
-      { title: t("pack.col.step"), dataIndex: "step", width: 46 },
+      {
+        title: t("pack.col.step"),
+        dataIndex: "step",
+        width: 46,
+        // 行序 = 算法装载顺序（put_order），序号列显示装载序列号；行键/选中仍用真实放置 step
+        render: (_, _r, index) => index + 1,
+      },
       { title: t("common.name"), dataIndex: "name", width: 80, ellipsis: true },
       {
         title: t("pack.col.itemSize"),
@@ -218,11 +224,12 @@ export function PackingPage() {
   const totalPlaced = current?.placed_items.length ?? 0;
   // 当前箱可见件数：滑块值 clamp 到 [0, 总件数]
   const visibleCount = Math.min(binSteps[effectiveBin] ?? totalPlaced, totalPlaced);
-  // 按真实放置顺序（step）排序后取前 N 件；满量时直接复用原数组保持身份稳定
+  // 数组顺序 = 算法 put_order 装载顺序（一般装载 x,z,y / 顶开装载 z,y,x），
+  // 直接取前 N 件；满量时复用原数组、部分时 slice 前缀，身份均稳定（InstancedBoxes 前缀增量优化受益）
   const previewItems = useMemo(() => {
     if (!current) return [];
     if (visibleCount >= current.placed_items.length) return current.placed_items;
-    return [...current.placed_items].sort((a, b) => a.step - b.step).slice(0, visibleCount);
+    return current.placed_items.slice(0, visibleCount);
   }, [current, visibleCount]);
 
   const selectedStep = selectedSteps[effectiveBin];
@@ -258,25 +265,29 @@ export function PackingPage() {
   /** 未装入任何货物的箱型数（用于折叠面板标题提示） */
   const unusedBinTypeCount = binTypeStats.filter((s) => s.empty).length;
 
-  /** 清单显示最终全部放置件（不受滑块影响），按真实放置顺序排序 */
-  const sortedPlaced = useMemo(
-    () => (current ? [...current.placed_items].sort((a, b) => a.step - b.step) : []),
-    [current],
-  );
+  /** 已装清单（不受滑块影响）：数组顺序 = 算法 put_order 装载顺序
+   *  （一般装载 x,z,y / 顶开装载 z,y,x）；step 为真实放置序号，承担高亮/行键身份 */
+  const placedInLoadOrder = current?.placed_items ?? [];
 
-  /** 清单/3D 双向选中：3D 只选中不动滑块；点清单行时若目标不在可见范围则推进滑块 */
+  /** 清单/3D 双向选中：3D 只选中不动滑块；点清单行时若目标不在可见范围
+   *  （装载顺序位置 ≥ 滑块值）则推进滑块 */
   const selectStep = (step: number) => {
     setSelectedSteps((prev) => ({ ...prev, [effectiveBin]: step }));
-    if (step > visibleCount) {
-      setBinSteps((prev) => ({ ...prev, [effectiveBin]: Math.max(prev[effectiveBin] ?? totalPlaced, step) }));
+    const idx = placedInLoadOrder.findIndex((p) => p.step === step);
+    if (idx >= visibleCount) {
+      setBinSteps((prev) => ({
+        ...prev,
+        [effectiveBin]: Math.max(prev[effectiveBin] ?? totalPlaced, idx + 1),
+      }));
     }
   };
 
-  /** 导出全部结果的装箱规划为 Excel（一个箱型一个 sheet），列头按当前语言 */
+  /** 导出全部结果的装箱规划为 Excel（每箱一个 sheet，标题区携带箱 WHD），文案按当前语言 */
   const onExportExcel = () => {
     if (!output) return;
     const n = exportPlanExcel(output.results, {
-      binNo: t("pack.col.binNo"),
+      tabTitle: (name, boxNo) => t("pack.tabTitle", { name, n: boxNo }),
+      binSize: t("pack.col.binSize"),
       step: t("pack.col.step"),
       name: t("common.name"),
       size: t("pack.col.itemSize"),
@@ -368,7 +379,11 @@ export function PackingPage() {
               style={{ marginTop: 8 }}
               type={trialBlocked ? "warning" : "info"}
               showIcon
-              message={trialBlocked ? t("license.trialExhausted") : t("license.trial", { n: trialRemaining })}
+              message={
+                trialBlocked
+                  ? t("license.trialExhausted")
+                  : t("license.trial", { n: trialRemainingCount, m: trialRemainingDays })
+              }
               action={
                 trialBlocked ? (
                   <Button size="small" type="primary" onClick={() => setSettingsOpen(true)}>
@@ -576,7 +591,7 @@ export function PackingPage() {
             <Table<PlacedItem>
               size="small"
               rowKey="step"
-              dataSource={sortedPlaced}
+              dataSource={placedInLoadOrder}
               columns={placedColumns}
               pagination={false}
               scroll={{ x: 400 }}
