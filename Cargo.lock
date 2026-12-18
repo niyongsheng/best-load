@@ -172,7 +172,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "best-load-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "smartpacker",
@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "best-load-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base32",
@@ -3695,7 +3695,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-shell"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "best-load-core",
  "best-load-server",
