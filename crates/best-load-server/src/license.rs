@@ -4,9 +4,11 @@
 //! - 机器指纹 = Crockford32(SHA-256(machine_uid)) 截 25 字符。machine-uid 跨平台取
 //!   Windows 注册表 MachineGuid / macOS IOPlatformUUID / Linux /etc/machine-id，
 //!   获取失败时降级为 `主机名|用户名`。
-//! - 激活码 = Crockford32(HMAC-SHA256(PRODUCT_SECRET, LIC_DOMAIN || 指纹)) 截 25 字符，
-//!   验证 = 重算 + 常数时间比较。无随机盐 → 供应商离线可重算；`PRODUCT_SECRET` 内嵌
-//!   二进制是离线授权的已知局限（威慑而非 DRM，防君子不防小人）。
+//! - 激活码由授权签发端（OrnBase）用 Ed25519 私钥签发：
+//!   `"B2" || Crockford32(Ed25519-sign("best-load:lic:v2:" || 指纹))`，
+//!   64 字节签名 → 103 字符，含前缀共 105 字符。客户端离线验签，内置公钥见
+//!   [`crate::license_public_key`]；签发私钥不在本开源仓库中，即使安装包被解包
+//!   也无法伪造任意机器的激活码。
 //! - 试用：未激活用户**首次启动起算 14 天**（`trial_started_at` 落库），**成功装箱
 //!   1 次 +1**（`trial_used` 原子条件自增，上限 [`TRIAL_LIMIT`]）；**任一满足即需
 //!   激活**：`trial_used >= 30` 或 `now >= 开始时间 + 14 天`。`trial_sig` 用独立
@@ -16,11 +18,13 @@
 //!   文件本身仍可重置（防普通卸载重装，不防专业逆向）。
 //! - 时钟回拨只能延长时间维度，次数上限 30 次仍是硬约束；回拨收益被次数兜底
 //!   （网络授时防护过重，开发阶段不引入）。
-//! - 域分离：激活码与签名用不同前缀（LIC_DOMAIN / TRIAL_DOMAIN），杜绝跨用途重放；
-//!   前缀含方案版本号（v2 = 双限方案；开发阶段不做旧版本兼容）。
+//! - 域分离：激活码与试用签名用不同消息域（LIC_DOMAIN / TRIAL_DOMAIN），
+//!   杜绝跨用途重放；前缀含方案版本号（v2 = Ed25519 激活方案）。
+//! - 本地试用签名的校验键随开源源码公开（见 `crypto.rs`），只防手改不防逆向。
 
 use std::sync::OnceLock;
 
+use ed25519_dalek::{Signature, VerifyingKey};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -38,11 +42,20 @@ pub const TRIAL_DURATION_SECS: i64 = TRIAL_DURATION_DAYS * 24 * 60 * 60;
 /// 免费试用成功装箱上限（成功执行装箱 1 次 +1，并发原子自增不超限）。
 pub const TRIAL_LIMIT: u32 = 30;
 
-/// 指纹/激活码规范串长度（无分隔；Crockford32 每字符 5 bit）。
+/// 机器指纹规范串长度（无分隔；Crockford32 每字符 5 bit）。
 pub const FINGERPRINT_CHARS: usize = 25;
 
-/// 激活码 HMAC 消息域（防与 trial_sig / 影子签名跨用途重放；v1 = 方案版本号）。
-const LIC_DOMAIN: &[u8] = b"best-load:lic:v1:";
+/// 激活码前缀（v2 = Ed25519 方案；v1 的 25 字符 HMAC 方案已废弃）。
+pub const ACTIVATION_PREFIX: &str = "B2";
+
+/// 激活码规范串长度（前缀 2 + 64 字节签名 Crockford32 编码 103 字符）。
+pub const ACTIVATION_CODE_CHARS: usize = 105;
+
+/// Ed25519 签名字节数。
+const SIGNATURE_BYTES: usize = 64;
+
+/// 激活码签名消息域（v2 = Ed25519 方案）。
+const LIC_DOMAIN: &str = "best-load:lic:v2:";
 /// 试用（次数 + 开始时间）签名消息域（v2 = 双限方案）。
 const TRIAL_DOMAIN: &[u8] = b"best-load:trial:v2:";
 
@@ -53,7 +66,7 @@ static FINGERPRINT: OnceLock<String> = OnceLock::new();
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LicenseStatus {
-    /// 当前是否已激活（server 每次按机器指纹重算，不读持久化布尔）
+    /// 当前是否已激活（server 每次按机器指纹验签激活码，不读持久化布尔）
     pub activated: bool,
     /// 机器指纹规范串（无分隔 25 字符；展示层自行加横线分组）
     pub machine_fingerprint: String,
@@ -75,7 +88,7 @@ pub struct LicenseStatus {
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActivationRequest {
-    /// 用户输入的激活码（允许带横线/小写，server 归一化后校验）
+    /// 用户输入的激活码（允许带横线/空格/小写，server 归一化后验签）
     pub activation_code: String,
 }
 
@@ -122,7 +135,7 @@ pub fn status(conn: &Connection) -> rusqlite::Result<LicenseStatus> {
     status_impl(conn, &fp, trial_shadow::read_trial)
 }
 
-/// POST /license/activate 核心：归一化 → 重算 → 常数时间比较 → 落库 → 返回最新状态。
+/// POST /license/activate 核心：归一化 → Ed25519 验签 → 落库 → 返回最新状态。
 pub fn activate(conn: &Connection, raw_code: &str) -> Result<LicenseStatus, LicenseError> {
     let fp = current_fingerprint();
     activate_impl(conn, &fp, raw_code, trial_shadow::read_trial)
@@ -151,12 +164,6 @@ pub fn record_trial(conn: &Connection) -> Result<u32, LicenseError> {
         trial_shadow::read_trial,
         trial_shadow::write_trial,
     )
-}
-
-/// 供应商工具：由机器指纹生成激活码（归一化失败返回错误信息）。
-pub fn generate_code(raw_fp: &str) -> Result<String, String> {
-    let fp = normalize_fingerprint(raw_fp)?;
-    Ok(code_for(&fp))
 }
 
 // ---------- 内部实现（全部显式传指纹，便于单测注入；公开入口取缓存指纹） ----------
@@ -266,12 +273,12 @@ fn merge_shadow(
     Ok((used, started))
 }
 
-/// 激活判定（纯函数，行内数据）：不读任何持久化布尔，每次用「当前指纹」重算激活码
-/// 与存储码常数时间比较。指纹漂移 / DB 拷贝 / 手改激活码 → 全部自动失活。
+/// 激活判定（纯函数，行内数据）：不读任何持久化布尔，每次用「当前指纹」验签存储的
+/// 激活码。指纹漂移 / DB 拷贝 / 手改激活码 → 全部自动失活。
 fn is_activated(row: &LicRow, fp: &str) -> bool {
     row.activation_code
         .as_deref()
-        .is_some_and(|code| constant_time_eq(code.as_bytes(), code_for(fp).as_bytes()))
+        .is_some_and(|code| verify_code(code, fp))
 }
 
 /// 影子读写以 `impl Fn` 注入：生产传 `trial_shadow` 的读写函数，单测传临时文件桩。
@@ -301,7 +308,7 @@ fn activate_impl(
 ) -> Result<LicenseStatus, LicenseError> {
     ensure_row(conn, fp).map_err(LicenseError::Db)?;
     let code = normalize_code(raw_code).map_err(LicenseError::BadRequest)?;
-    if !constant_time_eq(code.as_bytes(), code_for(fp).as_bytes()) {
+    if !verify_code(&code, fp) {
         return Err(LicenseError::BadRequest("激活码无效，请核对后重试".into()));
     }
     conn.execute(
@@ -441,14 +448,65 @@ fn fingerprint_of(raw: &str) -> String {
     crate::crypto::crockford(&digest)[..FINGERPRINT_CHARS].to_string()
 }
 
-/// 激活码：HMAC(secret, LIC_DOMAIN || 指纹) 前 20 字节 → Crockford32 → 截 25 字符。
-fn code_for(fp: &str) -> String {
-    let token = crate::crypto::token(LIC_DOMAIN, fp.as_bytes(), 20);
-    token[..FINGERPRINT_CHARS].to_string()
+/// 校验激活码：`B2` 前缀 + Crockford32 解码 64 字节签名 + Ed25519 验签
+/// （签名消息绑定当前机器指纹）。
+fn verify_code(code: &str, fp: &str) -> bool {
+    let Some(encoded) = code.strip_prefix(ACTIVATION_PREFIX) else {
+        return false;
+    };
+    let Some(signature_bytes) = crate::crypto::crockford_decode(encoded) else {
+        return false;
+    };
+    let Ok(signature_arr) = <[u8; SIGNATURE_BYTES]>::try_from(signature_bytes.as_slice()) else {
+        return false;
+    };
+    let signature = Signature::from_bytes(&signature_arr);
+    let Some(verifying_key) = verifying_key() else {
+        return false;
+    };
+    let message = format!("{LIC_DOMAIN}{fp}");
+    verifying_key
+        .verify_strict(message.as_bytes(), &signature)
+        .is_ok()
 }
 
-/// 试用（次数 + 开始时间）签名：HMAC(secret, TRIAL_DOMAIN || "次数|时间") 前 10 字节
-/// → 16 字符（80 bit 恰好）。NULL 时间签 "none" 占位，任一侧被手改均校验失败。
+/// 解析内置公钥：SPKI DER base64 → Ed25519 32 字节公钥。
+fn parse_public_key(spki_b64: &str) -> Option<VerifyingKey> {
+    use base64::Engine as _;
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(spki_b64)
+        .ok()?;
+    // Ed25519 SubjectPublicKeyInfo 固定前缀 12 字节 + 32 字节公钥
+    const SPKI_PREFIX: [u8; 12] = [
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+    ];
+    if der.len() != 44 || der[..12] != SPKI_PREFIX {
+        return None;
+    }
+    let key_bytes: [u8; 32] = der[12..].try_into().ok()?;
+    VerifyingKey::from_bytes(&key_bytes).ok()
+}
+
+/// 生产环境使用内置的正式验签公钥（解析一次后缓存）。
+#[cfg(not(test))]
+fn verifying_key() -> Option<VerifyingKey> {
+    static KEY: OnceLock<Option<VerifyingKey>> = OnceLock::new();
+    *KEY.get_or_init(|| parse_public_key(crate::license_public_key::LICENSE_PUBLIC_KEY))
+}
+
+/// 单测使用确定性测试密钥对，避免依赖正式私钥（正式私钥绝不进入仓库）。
+#[cfg(test)]
+fn verifying_key() -> Option<VerifyingKey> {
+    Some(test_signing_key().verifying_key())
+}
+
+#[cfg(test)]
+fn test_signing_key() -> ed25519_dalek::SigningKey {
+    ed25519_dalek::SigningKey::from_bytes(&[7u8; 32])
+}
+
+/// 试用（次数 + 开始时间）签名：HMAC(本地完整性键, TRIAL_DOMAIN || "次数|时间") 前
+/// 10 字节 → 16 字符（80 bit 恰好）。NULL 时间签 "none" 占位，任一侧被手改均校验失败。
 fn sign_trial(used: u32, started: Option<i64>) -> String {
     let started_str = started.map_or_else(|| "none".to_string(), |t| t.to_string());
     crate::crypto::token(TRIAL_DOMAIN, format!("{used}|{started_str}").as_bytes(), 10)
@@ -456,17 +514,9 @@ fn sign_trial(used: u32, started: Option<i64>) -> String {
 
 // ---------- 归一化 ----------
 
-fn normalize_fingerprint(raw: &str) -> Result<String, String> {
-    normalize_token(raw)
-}
-
+/// 激活码归一化：大写 → 去 `-`/空白 → Crockford 容错映射（O→0、I/L→1、U→V）→
+/// 长度 / 前缀 / 字符集校验（客户手抄/OCR 错字、带横线分组都能容错）。
 fn normalize_code(raw: &str) -> Result<String, String> {
-    normalize_token(raw)
-}
-
-/// 统一归一化：大写 → 去 `-`/空格 → Crockford 容错映射（O→0、I/L→1、U→V）→
-/// 字符集 + 长度校验。指纹与激活码共用（客户手抄/OCR 错字、带横线分组都能容错）。
-fn normalize_token(raw: &str) -> Result<String, String> {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
         match ch.to_ascii_uppercase() {
@@ -474,16 +524,19 @@ fn normalize_token(raw: &str) -> Result<String, String> {
             'I' | 'L' => out.push('1'),
             'U' => out.push('V'),
             c @ '0'..='9' | c @ 'A'..='Z' => out.push(c),
-            '-' | ' ' | '\t' => {}
-            _ => return Err(format!("包含非法字符 {ch:?}")),
+            '-' | ' ' | '\t' | '\n' | '\r' => {}
+            _ => return Err(format!("激活码包含非法字符 {ch:?}")),
         }
     }
-    if out.len() != FINGERPRINT_CHARS {
-        return Err(format!("长度应为 {FINGERPRINT_CHARS} 字符"));
+    if out.len() != ACTIVATION_CODE_CHARS {
+        return Err(format!("激活码长度应为 {ACTIVATION_CODE_CHARS} 字符"));
+    }
+    if !out.starts_with(ACTIVATION_PREFIX) {
+        return Err("激活码无效，请核对后重试".into());
     }
     for ch in out.chars() {
         if !CROCKFORD_ALPHABET.contains(ch) {
-            return Err(format!("包含非法字符 {ch:?}"));
+            return Err(format!("激活码包含非法字符 {ch:?}"));
         }
     }
     Ok(out)
@@ -583,40 +636,59 @@ mod tests {
         record_trial_impl(conn, fp, no_shadow, no_write).unwrap()
     }
 
+    /// 用确定性测试私钥签发激活码（与 OrnBase 签发端算法一致）。
+    fn code_for_test(fp: &str) -> String {
+        use ed25519_dalek::Signer as _;
+        let sig = test_signing_key().sign(format!("{LIC_DOMAIN}{fp}").as_bytes());
+        format!(
+            "{ACTIVATION_PREFIX}{}",
+            crate::crypto::crockford(&sig.to_bytes())
+        )
+    }
+
     #[test]
     fn 指纹与激活码定长且确定性() {
         let fp = fingerprint_of("some-machine");
         assert_eq!(fp.len(), FINGERPRINT_CHARS);
         assert_eq!(fp, fingerprint_of("some-machine"));
-        let code = generate_code(&fp).unwrap();
-        assert_eq!(code.len(), FINGERPRINT_CHARS);
-        assert_eq!(code, generate_code(&fp).unwrap());
+        let code = code_for_test(&fp);
+        assert_eq!(code.len(), ACTIVATION_CODE_CHARS);
+        assert_eq!(code, code_for_test(&fp));
         assert_ne!(fingerprint_of("machine-a"), fingerprint_of("machine-b"));
+        // 跨实现测试向量：与 OrnBase 签发端（Node crypto + crockfordEncode）一致
+        assert_eq!(
+            code_for_test(TEST_FP),
+            "B281H0QH1VHMMCGDZEP1CZJ534Z3M2Q5J32PZF5SGQ2BGGKGRJMEBFMSV9YCWQWM7C522BA87XVWM4DQBSMW5F3GZ51CZ07ST60WJ1Y18"
+        );
+    }
+
+    #[test]
+    fn 生产公钥常量可解析() {
+        assert!(parse_public_key(crate::license_public_key::LICENSE_PUBLIC_KEY).is_some());
+        assert!(parse_public_key("not-base64").is_none());
     }
 
     #[test]
     fn 归一化容错错字与分隔() {
-        assert_eq!(
-            normalize_fingerprint("OOOOOOOOOOOOOOOOOOOOOOOOO").unwrap(),
-            "0".repeat(25)
-        );
-        assert_eq!(
-            normalize_fingerprint("IIIIIIIIIIIIIIIIIIIIIIIII").unwrap(),
-            "1".repeat(25)
-        );
-        assert_eq!(
-            normalize_fingerprint("UUUUUUUUUUUUUUUUUUUUUUUUU").unwrap(),
-            "V".repeat(25)
-        );
-        // 带横线小写输入与规范串生成同码
-        let fp = fingerprint_of("machine-x");
-        assert_eq!(
-            generate_code(&dashed_lower(&fp)).unwrap(),
-            generate_code(&fp).unwrap()
-        );
-        // 非法字符（W 是 Crockford 合法字符，@ 不是）/ 长度不足拒绝
-        assert!(normalize_fingerprint(&"@".repeat(25)).is_err());
-        assert!(normalize_fingerprint("12345").is_err());
+        let code = code_for_test(TEST_FP);
+        // 带横线小写输入归一化为规范串
+        assert_eq!(normalize_code(&dashed_lower(&code)).unwrap(), code);
+        // Crockford 易混字符容错：0/O、1/I/L、V/U 映射回规范字符
+        let mut typo = String::new();
+        for ch in code.chars() {
+            match ch {
+                '0' => typo.push('O'),
+                '1' => typo.push('I'),
+                'V' => typo.push('U'),
+                other => typo.push(other),
+            }
+        }
+        assert_eq!(normalize_code(&typo).unwrap(), code);
+        // 非法字符（@ 不是 Crockford 合法字符）/ 长度不足 / 前缀错误拒绝
+        assert!(normalize_code(&"@".repeat(ACTIVATION_CODE_CHARS)).is_err());
+        assert!(normalize_code("12345").is_err());
+        let bad_prefix = format!("X2{}", &code[2..]);
+        assert!(normalize_code(&bad_prefix).is_err());
     }
 
     #[test]
@@ -655,7 +727,7 @@ mod tests {
     #[test]
     fn 已激活用户不启动试用计时() {
         let c = conn();
-        activate_impl(&c, TEST_FP, &generate_code(TEST_FP).unwrap(), no_shadow).unwrap();
+        activate_impl(&c, TEST_FP, &code_for_test(TEST_FP), no_shadow).unwrap();
         let (_, now) = clock();
         init_impl(&c, TEST_FP, &now, no_shadow, no_write).unwrap();
         let st = status_impl(&c, TEST_FP, no_shadow).unwrap();
@@ -669,7 +741,7 @@ mod tests {
     fn 指纹未变时reconcile保留激活() {
         let c = conn();
         reconcile_with(&c, TEST_FP).unwrap();
-        activate_impl(&c, TEST_FP, &generate_code(TEST_FP).unwrap(), no_shadow).unwrap();
+        activate_impl(&c, TEST_FP, &code_for_test(TEST_FP), no_shadow).unwrap();
         reconcile_with(&c, TEST_FP).unwrap(); // 模拟重启
         assert!(status_impl(&c, TEST_FP, no_shadow).unwrap().activated);
     }
@@ -678,7 +750,7 @@ mod tests {
     fn 指纹漂移清空激活与试用() {
         let c = conn();
         reconcile_with(&c, TEST_FP).unwrap();
-        activate_impl(&c, TEST_FP, &generate_code(TEST_FP).unwrap(), no_shadow).unwrap();
+        activate_impl(&c, TEST_FP, &code_for_test(TEST_FP), no_shadow).unwrap();
         let other = fingerprint_of("other-machine");
         assert_ne!(other, TEST_FP);
         reconcile_with(&c, &other).unwrap(); // 模拟换机
@@ -777,23 +849,44 @@ mod tests {
     fn 激活成功错误码与手改失活() {
         let c = conn();
         reconcile_with(&c, TEST_FP).unwrap();
-        let code = generate_code(TEST_FP).unwrap();
+        let code = code_for_test(TEST_FP);
         // 带横线小写的码也能激活（归一化生效）
         let st = activate_impl(&c, TEST_FP, &dashed_lower(&code), no_shadow).unwrap();
         assert!(st.activated);
-        // 错误码 / 长度不足
+        // 篡改签名（最后一个字符换成另一个合法 Crockford 字符）→ 验签失败
+        let mut tampered = code.clone();
+        let last = tampered.pop().unwrap();
+        let replacement = if last == '0' { '1' } else { '0' };
+        tampered.push(replacement);
         assert!(matches!(
-            activate_impl(&c, TEST_FP, "0123456789ABCDEFGHJKMNPQ0", no_shadow),
+            activate_impl(&c, TEST_FP, &tampered, no_shadow),
             Err(LicenseError::BadRequest(_))
         ));
+        // 其他机器的激活码不能激活本机
+        let other_code = code_for_test(&fingerprint_of("other-machine"));
+        assert!(matches!(
+            activate_impl(&c, TEST_FP, &other_code, no_shadow),
+            Err(LicenseError::BadRequest(_))
+        ));
+        // 长度不足 / 非法前缀
         assert!(matches!(
             activate_impl(&c, TEST_FP, "12345", no_shadow),
             Err(LicenseError::BadRequest(_))
         ));
-        // 手改 DB 激活码 → 重算不匹配 → 失活
+        assert!(matches!(
+            activate_impl(&c, TEST_FP, &format!("C2{}", &code[2..]), no_shadow),
+            Err(LicenseError::BadRequest(_))
+        ));
+        // 手改 DB 激活码 → 验签失败 → 失活
         c.execute(
             "UPDATE license SET activation_code = ?1 WHERE id = 1",
             params![TEST_FP],
+        )
+        .unwrap();
+        assert!(!status_impl(&c, TEST_FP, no_shadow).unwrap().activated);
+        c.execute(
+            "UPDATE license SET activation_code = ?1 WHERE id = 1",
+            params![tampered],
         )
         .unwrap();
         assert!(!status_impl(&c, TEST_FP, no_shadow).unwrap().activated);

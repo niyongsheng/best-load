@@ -7,6 +7,7 @@
 pub mod crypto;
 pub mod db;
 pub mod license;
+mod license_public_key;
 pub mod trial_shadow;
 
 use std::path::PathBuf;

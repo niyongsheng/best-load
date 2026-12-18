@@ -59,7 +59,7 @@ export const en: Record<MessageKey, string> = {
   "license.fingerprint": "Machine fingerprint",
   "license.fingerprintTip": "Send the fingerprint above to your vendor to get an activation code",
   "license.code": "Activation code",
-  "license.code.placeholder": "Paste activation code",
+  "license.code.placeholder": "Paste activation code (starts with B2, separators OK)",
   "license.activate": "Activate",
   "license.goActivate": "Go activate",
   "license.statusError": "Failed to load license status",

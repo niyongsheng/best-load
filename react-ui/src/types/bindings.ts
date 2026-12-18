@@ -4,7 +4,7 @@
 
 /** 激活请求。 */
 export interface ActivationRequest {
-	/** 用户输入的激活码（允许带横线/小写，server 归一化后校验） */
+	/** 用户输入的激活码（允许带横线/空格/小写，server 归一化后验签） */
 	activation_code: string;
 }
 
@@ -146,7 +146,7 @@ export interface Item {
 
 /** 激活状态（由 server 动态计算，前端只读展示）。 */
 export interface LicenseStatus {
-	/** 当前是否已激活（server 每次按机器指纹重算，不读持久化布尔） */
+	/** 当前是否已激活（server 每次按机器指纹验签激活码，不读持久化布尔） */
 	activated: boolean;
 	/** 机器指纹规范串（无分隔 25 字符；展示层自行加横线分组） */
 	machine_fingerprint: string;

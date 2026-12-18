@@ -58,7 +58,7 @@ export const zh = {
   "license.fingerprint": "机器指纹",
   "license.fingerprintTip": "将上方指纹发送给供应商，获取专属激活码",
   "license.code": "激活码",
-  "license.code.placeholder": "粘贴激活码",
+  "license.code.placeholder": "粘贴激活码（B2 开头，可带分隔符）",
   "license.activate": "激活",
   "license.goActivate": "前往激活",
   "license.statusError": "获取激活状态失败",

@@ -20,13 +20,14 @@
 
 ## Activation
 
-```bash
-cargo run -p best-load-server -- gen-key <机器指纹>
-```
+激活码由授权签发端（OrnBase 授权中心）基于 Ed25519 私钥离线签发，客户端只内置公钥
+（`crates/best-load-server/src/license_public_key.rs`）并在本地验签，本仓库不包含任何
+签发私钥。未激活用户可免费试用 14 天 / 成功装箱 30 次（先到者为准）。
 
 ```
 指纹   = Crockford32( SHA-256(machine_uid) )[前 25 字符]
-激活码 = Crockford32( HMAC-SHA256(产品密钥, "best-load:lic:v1:" ∥ 指纹) )[前 25 字符]
+激活码 = "B2" + Crockford32( Ed25519-sign("best-load:lic:v2:" ∥ 指纹) )
+       = 2 + 103 = 105 字符（展示时每 5 字符分组，可带横线/小写粘贴）
 ```
 
 ## Quick Start
