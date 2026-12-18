@@ -130,8 +130,9 @@ fn read_registry(fp: &str) -> Option<(u32, i64)> {
         .ok()?;
     let stored_fp: String = key.get_value("fingerprint").ok()?;
     let used: u32 = key.get_value("trial_used").ok()?;
-    // 写入为 REG_QWORD，读取类型必须一致（i64），否则静默 None → 影子失效。
-    let started_at: i64 = key.get_value("trial_started_at").ok()?;
+    // winreg 仅对 u32/u64 实现 FromRegValue，写入时为 REG_QWORD（u64），读回再转 i64。
+    let started_at: u64 = key.get_value("trial_started_at").ok()?;
+    let started_at = started_at as i64;
     let sig: String = key.get_value("sig").ok()?;
     valid_record(fp, &stored_fp, used, started_at, &sig).then_some((used, started_at))
 }
@@ -146,7 +147,7 @@ fn write_registry(fp: &str, used: u32, started_at: i64) -> std::io::Result<()> {
     let (key, _disp) = hkcu.create_subkey_with_flags("Software\\best-load\\trial", KEY_WRITE)?;
     key.set_value("fingerprint", &fp)?;
     key.set_value("trial_used", &used)?;
-    key.set_value("trial_started_at", &started_at)?;
+    key.set_value("trial_started_at", &(started_at as u64))?;
     key.set_value("sig", &sign(fp, used, started_at))?;
     Ok(())
 }
